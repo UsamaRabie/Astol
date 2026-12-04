@@ -1,4 +1,4 @@
-# ==============================================================================
+﻿# ==============================================================================
 # Astol Fleet Management - Automated System Launcher & Cloudflare Tunnel
 # ==============================================================================
 
@@ -129,28 +129,69 @@ if (-not (Test-Path $venvPython)) {
 }
 
 # ------------------------------------------------------------------------------
-# 3. Check Configuration (.env)
+# 3. Check & Auto-Recover Configuration (.env)
 # ------------------------------------------------------------------------------
 Write-Step "Verifying configuration file (.env)..."
 $envFile = Join-Path $backendDir ".env"
 $envExample = Join-Path $backendDir ".env.example"
 
-if (-not (Test-Path $envFile)) {
-    Write-Warn "backend/.env not found! Creating default local configuration..."
-    if (Test-Path $envExample) {
-        Copy-Item $envExample $envFile
-        (Get-Content $envFile) -replace "USE_POSTGRESQL=True", "USE_POSTGRESQL=False" | Set-Content $envFile
-    } else {
-        @"
+function Get-GeminiKeyFromFile {
+    param([string]$FilePath)
+    if (-not (Test-Path $FilePath)) { return "" }
+    try {
+        foreach ($rawLine in (Get-Content $FilePath -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+            $line = $rawLine.Trim()
+            if ($line -match '^\s*#') { continue }
+            if ($line -match 'GEMINI_API_KEY\s*=\s*(.+)$') {
+                return $matches[1].Trim().Trim('"').Trim("'")
+            }
+        }
+    } catch {}
+    return ""
+}
+
+$geminiKeyFound = Get-GeminiKeyFromFile -FilePath $envFile
+
+if (-not (Test-Path $envFile) -or [string]::IsNullOrWhiteSpace($geminiKeyFound)) {
+    # Search fallback locations in case colleague placed .env in root or Windows named it .env.txt
+    $envFallbacks = @(
+        (Join-Path $backendDir ".env.txt"),
+        (Join-Path $rootDir ".env"),
+        (Join-Path $rootDir ".env.txt")
+    )
+    $recovered = $false
+    foreach ($cand in $envFallbacks) {
+        $candKey = Get-GeminiKeyFromFile -FilePath $cand
+        if (-not [string]::IsNullOrWhiteSpace($candKey)) {
+            Copy-Item -Path $cand -Destination $envFile -Force
+            $geminiKeyFound = $candKey
+            $recovered = $true
+            Write-Success "Recovered .env automatically from: $cand -> backend\.env"
+            break
+        }
+    }
+
+    if (-not $recovered -and -not (Test-Path $envFile)) {
+        Write-Warn "backend/.env not found! Creating default local configuration..."
+        if (Test-Path $envExample) {
+            Copy-Item $envExample $envFile
+            (Get-Content $envFile) -replace "USE_POSTGRESQL=True", "USE_POSTGRESQL=False" | Set-Content $envFile
+        } else {
+            @"
 SECRET_KEY=django-insecure-astol-client-preview-key-2026
 DEBUG=True
 USE_POSTGRESQL=False
 GEMINI_API_KEY=
 "@ | Out-File -FilePath $envFile -Encoding utf8
+        }
     }
-    Write-Success "Default configuration created. (Place your custom .env in backend/ for Gemini AI)."
+}
+
+$aiKeyStatus = if (-not [string]::IsNullOrWhiteSpace($geminiKeyFound)) { "READY" } else { "MISSING GEMINI_API_KEY" }
+if ($aiKeyStatus -eq "READY") {
+    Write-Success "Configuration (.env) and Gemini AI Key are ready!"
 } else {
-    Write-Success "Configuration file (.env) is present."
+    Write-Warn "Configuration (.env) found, but GEMINI_API_KEY is empty! AI Assistant will not answer until you place the .env file in backend/."
 }
 
 # ------------------------------------------------------------------------------
@@ -227,11 +268,20 @@ if (-not $cloudflaredPath) {
 }
 
 # ------------------------------------------------------------------------------
-# 7. Start Django Backend Server
+# 7. Start Django Backend Server (Always restart stale Astol server to load latest .env/code)
 # ------------------------------------------------------------------------------
 Write-Step "Starting Django backend server on port 8000..."
 $backendStartedByUs = $false
 $djangoProc = $null
+
+try {
+    $staleProcs = Get-CimInstance Win32_Process -Filter "Name like 'python%'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -like "*manage.py runserver*" -and $_.CommandLine -like "*8000*" }
+    foreach ($sp in $staleProcs) {
+        Stop-Process -Id $sp.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+    if ($staleProcs) { Start-Sleep -Milliseconds 500 }
+} catch {}
 
 if (-not (Test-PortOpen -HostName "127.0.0.1" -Port 8000)) {
     $psiDjango = New-Object System.Diagnostics.ProcessStartInfo
@@ -367,6 +417,8 @@ Write-Host ""
 Write-Host "  [DEFAULT LOGIN CREDENTIALS]:" -ForegroundColor White
 Write-Host "     Username:  admin" -ForegroundColor Yellow
 Write-Host "     Password:  Admin@123456" -ForegroundColor Yellow
+Write-Host ""
+Write-Host "  [AI ASSISTANT STATUS]: $aiKeyStatus" -ForegroundColor $(if ($aiKeyStatus -eq "READY") { "Green" } else { "Red" })
 Write-Host ""
 Write-Host "  [LOCAL BACKUP LINK] (Only for this PC if needed):" -ForegroundColor DarkGray
 Write-Host "  >>  $localUrl" -ForegroundColor DarkGray

@@ -1,12 +1,30 @@
 import os
 from pathlib import Path
 from datetime import timedelta
-from dotenv import load_dotenv
+from dotenv import load_dotenv, dotenv_values
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# Load environment variables from .env file if it exists
-load_dotenv(BASE_DIR / '.env')
+# Load environment variables from .env (with fallback to root folder or .env.txt on Windows)
+_env_candidates = [
+    BASE_DIR / '.env',
+    BASE_DIR / '.env.txt',
+    BASE_DIR.parent / '.env',
+    BASE_DIR.parent / '.env.txt',
+]
+for _env_path in _env_candidates:
+    if _env_path.is_file():
+        load_dotenv(_env_path, encoding='utf-8-sig', override=False)
+
+# If backend/.env had an empty GEMINI_API_KEY, pull it from any non-empty candidate
+if not os.environ.get('GEMINI_API_KEY', '').strip():
+    for _env_path in _env_candidates:
+        if _env_path.is_file():
+            _vals = dotenv_values(_env_path, encoding='utf-8-sig')
+            _key = (_vals.get('GEMINI_API_KEY') or '').strip().strip('"').strip("'")
+            if _key:
+                os.environ['GEMINI_API_KEY'] = _key
+                break
 
 SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-astol-production-fleet-secret-key-2026-secure-auth')
 

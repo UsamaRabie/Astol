@@ -629,7 +629,7 @@ export class AiAssistantComponent implements OnInit, AfterViewChecked {
       },
       error: (err) => {
         this.isLoading = false;
-        const errMsg = err.error?.error || 'حدث خطأ في الاتصال بالمساعد الذكي';
+        const errMsg = err.error?.error || err.error?.message || err.message || 'حدث خطأ في الاتصال بالمساعد الذكي';
         this.toastService.error(errMsg);
         const failMsg: ChatMessage = {
           id: (Date.now() + 1).toString(),

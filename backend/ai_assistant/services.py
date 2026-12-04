@@ -3,6 +3,8 @@ import json
 import logging
 import urllib.request
 import urllib.error
+from pathlib import Path
+from dotenv import dotenv_values
 from django.conf import settings
 from django.db.models import Sum, Count, Avg, Q
 from django.utils import timezone
@@ -16,13 +18,39 @@ from fuel.models import FuelRecord
 
 logger = logging.getLogger(__name__)
 
-GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY') or getattr(settings, 'GEMINI_API_KEY', '')
-
 FLASH_MODELS = [
     'models/gemini-3-flash-preview',
-    'models/gemini-3.8-flash',
-    'models/gemini-flash-latest',
+    'models/gemini-3.1-flash-lite',
+    'models/gemini-flash-lite-latest',
 ]
+
+
+def get_gemini_api_key() -> str:
+    """
+    Resolves GEMINI_API_KEY dynamically from environment or .env files
+    (handles UTF-8 BOM, whitespace, quotes, and root/.env.txt placement).
+    """
+    env_key = (os.environ.get('GEMINI_API_KEY') or getattr(settings, 'GEMINI_API_KEY', '') or '').strip().strip('"').strip("'")
+    if env_key:
+        return env_key
+
+    base_dir = Path(getattr(settings, 'BASE_DIR', Path(__file__).resolve().parent.parent))
+    for candidate in (
+        base_dir / '.env',
+        base_dir / '.env.txt',
+        base_dir.parent / '.env',
+        base_dir.parent / '.env.txt',
+    ):
+        if candidate.is_file():
+            try:
+                vals = dotenv_values(candidate, encoding='utf-8-sig')
+                key = (vals.get('GEMINI_API_KEY') or '').strip().strip('"').strip("'")
+                if key:
+                    os.environ['GEMINI_API_KEY'] = key
+                    return key
+            except Exception as e:
+                logger.warning(f"Failed reading {candidate}: {e}")
+    return ''
 
 GREETING_WORDS = {
     'مرحبا', 'مرحباً', 'مرحب', 'اهلا', 'أهلا', 'أهلاً', 'اهلين', 'أهلين',
@@ -144,16 +172,24 @@ def get_live_database_context(query: str = "") -> str:
 
     # 5. Spare Parts & Movements (قطع الغيار وحركات الاستبدال)
     overdue_parts = VehiclePart.objects.filter(current_status='OVERDUE').select_related('vehicle', 'part')[:8]
-    overdue_parts_str = "\n".join([
-        f"  * [حرجة/متأخرة] مركبة {op.vehicle.plate_number} (#{op.vehicle.internal_fleet_number}) -> قطعة: {op.part.name} (المتبقي: {op.next_replacement_km - op.vehicle.current_odometer} كم)"
-        for op in overdue_parts
-    ]) or "  * لا توجد قطع متأخرة حالياً (حالة الأسطول ممتازة)"
+    overdue_lines = []
+    for op in overdue_parts:
+        rem_km = f"{op.next_replacement_km - op.vehicle.current_odometer} كم" if op.next_replacement_km is not None else "غير محدد"
+        overdue_lines.append(
+            f"  * [حرجة/متأخرة] مركبة {op.vehicle.plate_number} (#{op.vehicle.internal_fleet_number}) -> قطعة: {op.part.name} (المتبقي: {rem_km})"
+        )
+    overdue_parts_str = "\n".join(overdue_lines) or "  * لا توجد قطع متأخرة حالياً (حالة الأسطول ممتازة)"
 
     due_soon_parts = VehiclePart.objects.filter(current_status='DUE_SOON').select_related('vehicle', 'part')[:6]
-    due_soon_str = "\n".join([
-        f"  * [مستحقة قريباً] مركبة {dp.vehicle.plate_number} (#{dp.vehicle.internal_fleet_number}) -> قطعة: {dp.part.name} (المتبقي: {dp.next_replacement_km - dp.vehicle.current_odometer} كم / {(dp.next_replacement_date - timezone.now().date()).days} يوم)"
-        for dp in due_soon_parts
-    ]) or "  * لا توجد قطع مستحقة قريباً"
+    due_soon_lines = []
+    today_date = timezone.now().date()
+    for dp in due_soon_parts:
+        rem_km = f"{dp.next_replacement_km - dp.vehicle.current_odometer} كم" if dp.next_replacement_km is not None else "غير محدد"
+        rem_days = f"{(dp.next_replacement_date - today_date).days} يوم" if dp.next_replacement_date is not None else "غير محدد"
+        due_soon_lines.append(
+            f"  * [مستحقة قريباً] مركبة {dp.vehicle.plate_number} (#{dp.vehicle.internal_fleet_number}) -> قطعة: {dp.part.name} (المتبقي: {rem_km} / {rem_days})"
+        )
+    due_soon_str = "\n".join(due_soon_lines) or "  * لا توجد قطع مستحقة قريباً"
 
     recent_movements = PartMovement.objects.select_related('vehicle', 'part').order_by('-movement_date', '-created_at')[:6]
     recent_movements_str = "\n".join([
@@ -231,8 +267,9 @@ def call_gemini_api(messages: list, system_instruction: str) -> str:
     """
     Calls Google Gemini Flash API with automatic fallback across supported model endpoints.
     """
-    if not GEMINI_API_KEY:
-        raise ValueError("مفتاح GEMINI_API_KEY غير موجود في إعدادات النظام.")
+    api_key = get_gemini_api_key()
+    if not api_key:
+        raise ValueError("مفتاح GEMINI_API_KEY غير موجود في إعدادات النظام (تأكد من وجود ملف .env داخل مجلد backend).")
 
     payload = {
         "system_instruction": {
@@ -249,7 +286,7 @@ def call_gemini_api(messages: list, system_instruction: str) -> str:
     last_error = None
 
     for model in FLASH_MODELS:
-        url = f"https://generativelanguage.googleapis.com/v1beta/{model}:generateContent?key={GEMINI_API_KEY}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/{model}:generateContent?key={api_key}"
         data_bytes = json.dumps(payload).encode('utf-8')
         req = urllib.request.Request(
             url,
@@ -258,7 +295,7 @@ def call_gemini_api(messages: list, system_instruction: str) -> str:
         )
 
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urllib.request.urlopen(req, timeout=18) as resp:
                 data = json.loads(resp.read().decode('utf-8'))
                 candidates = data.get('candidates', [])
                 if candidates and 'content' in candidates[0]:
