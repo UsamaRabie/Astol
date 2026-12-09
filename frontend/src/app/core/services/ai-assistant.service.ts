@@ -11,6 +11,12 @@ export interface ChatMessage {
   suggestions?: string[];
 }
 
+export interface AiStatus {
+  success: boolean;
+  enabled: boolean;
+  message?: string;
+}
+
 export interface ChatResponse {
   success: boolean;
   reply: string;
@@ -30,6 +36,10 @@ export class AiAssistantService {
       message,
       history
     });
+  }
+
+  getStatus(): Observable<AiStatus> {
+    return this.http.get<AiStatus>(`${this.apiUrl}/status/`);
   }
 
   getSuggestions(): Observable<{ success: boolean; suggestions: string[] }> {

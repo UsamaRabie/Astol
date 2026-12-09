@@ -21,13 +21,16 @@ import { IconComponent } from '../../shared/components/icon/icon.component';
           <div>
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
               <h1 class="ai-title">المساعد الذكي للأسطول</h1>
-              <span class="ai-model-pill">
+              <span class="ai-model-pill" [class.off]="!aiEnabled">
                 <span class="pulse-dot"></span>
-                Google Gemini Flash Live
+                {{ aiEnabled ? 'Google Gemini Flash Live' : 'المساعد غير مفعّل - محتاج مفتاح Gemini' }}
               </span>
             </div>
             <p class="ai-subtitle">
               محلل ذكي لحظي لقاعدة بيانات الأسطول: استفسر عن أي مركبة، استهلاك الوقود، الصيانة، قطع الغيار، أداء السائقين والرحلات
+            </p>
+            <p class="ai-subtitle" *ngIf="!aiEnabled" style="color: #b45309; font-weight: 700;">
+              {{ aiStatusMessage || 'المساعد الذكي محتاج مفتاح Gemini في ملف backend/.env. باقي أقسام النظام تعمل بشكل طبيعي.' }}
             </p>
           </div>
         </div>
@@ -211,6 +214,16 @@ import { IconComponent } from '../../shared/components/icon/icon.component';
       border-radius: 9999px;
       font-size: 11.5px;
       font-weight: 700;
+    }
+    .ai-model-pill.off {
+      background: #fef2f2;
+      color: #b91c1c;
+      border-color: #fecaca;
+    }
+    .ai-model-pill.off .pulse-dot {
+      background: #ef4444;
+      box-shadow: none;
+      animation: none;
     }
     .pulse-dot {
       width: 7px;
@@ -509,6 +522,8 @@ export class AiAssistantComponent implements OnInit, AfterViewChecked {
   messages: ChatMessage[] = [];
   currentInput = '';
   isLoading = false;
+  aiEnabled = true;
+  aiStatusMessage = '';
   private shouldScrollBottom = false;
 
   starterPrompts = [
@@ -556,6 +571,18 @@ export class AiAssistantComponent implements OnInit, AfterViewChecked {
         this.messages = [];
       }
     }
+
+    // Is the Gemini key configured on this machine? Without it the assistant says so
+    // instead of failing with a raw Google error.
+    this.aiService.getStatus().subscribe({
+      next: (status) => {
+        this.aiEnabled = status.enabled;
+        this.aiStatusMessage = status.message || '';
+        this.cdr.detectChanges();
+      },
+      error: () => {}
+    });
+
     this.cdr.detectChanges();
   }
 
@@ -629,12 +656,20 @@ export class AiAssistantComponent implements OnInit, AfterViewChecked {
       },
       error: (err) => {
         this.isLoading = false;
-        const errMsg = err.error?.error || err.error?.message || err.message || 'حدث خطأ في الاتصال بالمساعد الذكي';
-        this.toastService.error(errMsg);
+        // Never show raw JSON or a raw Google/HTTP error in the chat bubble.
+        const raw = err?.error?.reply || err?.error?.error || err?.error?.message || '';
+        const clean = typeof raw === 'string' && raw.trim() && !raw.trim().startsWith('{') && !raw.includes('HTTP ')
+          ? raw.trim()
+          : 'المساعد الذكي مش قادر يرد دلوقتي. حاول تاني بعد شوية، وباقي أقسام النظام تعمل بشكل طبيعي.';
+        if (err?.error?.assistant_disabled) {
+          this.aiEnabled = false;
+          this.aiStatusMessage = 'المساعد الذكي محتاج مفتاح Gemini في ملف backend/.env. باقي أقسام النظام تعمل بشكل طبيعي.';
+        }
+        this.toastService.error('المساعد الذكي غير متاح حالياً');
         const failMsg: ChatMessage = {
           id: (Date.now() + 1).toString(),
           role: 'assistant',
-          text: `⚠️ **عذراً، حدث خطأ أثناء المعالجة:**\n${errMsg}\n\nيرجى المحاولة مرة أخرى أو التحقق من اتصال الشبكة.`,
+          text: clean,
           timestamp: new Date()
         };
         this.messages.push(failMsg);

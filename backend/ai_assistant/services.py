@@ -25,6 +25,48 @@ FLASH_MODELS = [
 ]
 
 
+class AIAssistantUnavailable(Exception):
+    """
+    Raised when the assistant cannot answer: no Gemini key on this machine, a key
+    Google rejects, or Google being unreachable. `user_message` is written for the
+    chat window, so no raw Google/JSON error text ever reaches the interface.
+    """
+
+    def __init__(self, code: str, user_message: str):
+        super().__init__(user_message)
+        self.code = code
+        self.user_message = user_message
+
+
+AI_MISSING_KEY_MESSAGE = (
+    "المساعد الذكي غير مفعّل على هذا الجهاز، لأنه محتاج مفتاح Gemini.\n\n"
+    "للتفعيل: افتح ملف `backend/.env` وضع المفتاح في السطر `GEMINI_API_KEY=...` ثم أعد تشغيل البرنامج.\n\n"
+    "باقي أقسام النظام تعمل بشكل طبيعي بدون المفتاح."
+)
+
+AI_INVALID_KEY_MESSAGE = (
+    "المساعد الذكي غير مفعّل: مفتاح Gemini الموجود في `backend/.env` غير صالح أو منتهي.\n\n"
+    "استبدله بمفتاح صحيح من Google AI Studio ثم أعد تشغيل البرنامج.\n\n"
+    "باقي أقسام النظام تعمل بشكل طبيعي."
+)
+
+AI_UNAVAILABLE_MESSAGE = (
+    "المساعد الذكي مش قادر يرد دلوقتي لأن الاتصال بخدمة Gemini فشل.\n\n"
+    "حاول تاني بعد شوية، وباقي أقسام النظام تعمل بشكل طبيعي."
+)
+
+
+def _is_api_key_problem(status_code: int, error_body: str) -> bool:
+    """True when Google rejected the request because of the API key itself."""
+    if status_code in (401, 403):
+        return True
+    if status_code != 400:
+        return False
+    markers = ('API_KEY_INVALID', 'API key not valid', 'API key expired',
+               'API key missing', 'invalid_api_key')
+    return any(marker in error_body for marker in markers)
+
+
 def get_gemini_api_key() -> str:
     """
     Resolves GEMINI_API_KEY dynamically from environment or .env files
@@ -266,10 +308,12 @@ def get_live_database_context(query: str = "") -> str:
 def call_gemini_api(messages: list, system_instruction: str) -> str:
     """
     Calls Google Gemini Flash API with automatic fallback across supported model endpoints.
+    Raises AIAssistantUnavailable with a user-safe Arabic message instead of leaking
+    raw Google errors (HTTP 400 / API_KEY_INVALID ...) into the chat window.
     """
     api_key = get_gemini_api_key()
     if not api_key:
-        raise ValueError("مفتاح GEMINI_API_KEY غير موجود في إعدادات النظام (تأكد من وجود ملف .env داخل مجلد backend).")
+        raise AIAssistantUnavailable('missing_key', AI_MISSING_KEY_MESSAGE)
 
     payload = {
         "system_instruction": {
@@ -304,16 +348,20 @@ def call_gemini_api(messages: list, system_instruction: str) -> str:
                         return parts[0].get('text', '').strip()
         except urllib.error.HTTPError as e:
             error_body = e.read().decode('utf-8', errors='ignore')
-            logger.warning(f"Gemini API model {model} returned HTTP {e.code}: {error_body}")
-            last_error = f"HTTP {e.code}: {error_body}"
+            logger.warning(f"Gemini API model {model} returned HTTP {e.code}: {error_body[:600]}")
+            if _is_api_key_problem(e.code, error_body):
+                # A bad key fails on every model, so stop here and say it plainly.
+                raise AIAssistantUnavailable('invalid_key', AI_INVALID_KEY_MESSAGE)
+            last_error = f"HTTP {e.code}"
             # Try next model in list
             continue
         except Exception as e:
-            logger.error(f"Error calling model {model}: {str(e)}")
-            last_error = str(e)
+            logger.error(f"Error calling model {model}: {str(e)[:300]}")
+            last_error = type(e).__name__
             continue
 
-    raise RuntimeError(f"فشل الاتصال بنماذج Gemini Flash. التفاصيل: {last_error}")
+    logger.error(f"All Gemini Flash models failed. Last error: {last_error}")
+    raise AIAssistantUnavailable('unavailable', AI_UNAVAILABLE_MESSAGE)
 
 
 def ask_fleet_ai(user_message: str, history: list = None, user=None) -> dict:
@@ -347,7 +395,11 @@ def ask_fleet_ai(user_message: str, history: list = None, user=None) -> dict:
             "timestamp": timezone.now().isoformat()
         }
 
-    # 1. Gather live system database data
+    # 1. Check the key before anything else: never call Google without one.
+    if not get_gemini_api_key():
+        raise AIAssistantUnavailable('missing_key', AI_MISSING_KEY_MESSAGE)
+
+    # 2. Gather live system database data
     live_context = get_live_database_context(user_message)
 
     system_instruction = (
@@ -364,7 +416,7 @@ def ask_fleet_ai(user_message: str, history: list = None, user=None) -> dict:
         "==================================================="
     )
 
-    # 2. Build conversation contents for Gemini API
+    # 3. Build conversation contents for Gemini API
     gemini_contents = []
     for item in history[-6:]:  # Keep recent context
         role = "user" if item.get('role') == 'user' else "model"
@@ -381,10 +433,10 @@ def ask_fleet_ai(user_message: str, history: list = None, user=None) -> dict:
         "parts": [{"text": user_message.strip()}]
     })
 
-    # 3. Call Gemini
+    # 4. Call Gemini
     reply_text = call_gemini_api(gemini_contents, system_instruction)
 
-    # 4. Generate dynamic suggestions based on conversation & fleet state
+    # 5. Generate dynamic suggestions based on conversation & fleet state
     suggestions = [
         "ما هي أكثر مركبة استهلكت وقوداً هذا الشهر؟",
         "أي المركبات تحتاج صيانة أو استبدال قطع فوراً؟",
