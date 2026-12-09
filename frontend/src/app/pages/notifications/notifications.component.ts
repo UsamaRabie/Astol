@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { AlertService } from '../../core/services/alert.service';
 import { ToastService } from '../../core/services/toast.service';
+import { AuthService } from '../../core/services/auth.service';
 import { VehicleAlert } from '../../core/models/models';
 import { IconComponent } from '../../shared/components/icon/icon.component';
 
@@ -24,7 +25,8 @@ import { IconComponent } from '../../shared/components/icon/icon.component';
         </div>
 
         <div>
-          <button (click)="markAllRead()"
+          <button *ngIf="canWrite"
+                  (click)="markAllRead()"
                   [disabled]="alerts.length === 0"
                   class="btn btn-secondary"
                   style="display: flex; align-items: center; gap: 6px; border-radius: 8px; font-size: 13px;">
@@ -127,7 +129,7 @@ import { IconComponent } from '../../shared/components/icon/icon.component';
             <!-- Action Buttons -->
             <div style="display: flex; flex-direction: column; gap: 6px; flex-shrink: 0;">
               <!-- Resolve Issue Button -->
-              <button *ngIf="!alert.is_resolved"
+              <button *ngIf="canWrite && !alert.is_resolved"
                       (click)="markAsResolved(alert)"
                       class="btn btn-primary btn-sm"
                       style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 5px 10px; border-radius: 6px; background: #059669; border-color: #059669;"
@@ -137,7 +139,7 @@ import { IconComponent } from '../../shared/components/icon/icon.component';
               </button>
 
               <!-- Mark as Read Button -->
-              <button *ngIf="!alert.is_read && !alert.is_resolved"
+              <button *ngIf="canWrite && !alert.is_read && !alert.is_resolved"
                       (click)="markAsRead(alert)"
                       class="btn btn-outline btn-sm"
                       style="display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 5px 10px; border-radius: 6px;"
@@ -187,7 +189,12 @@ import { IconComponent } from '../../shared/components/icon/icon.component';
 export class NotificationsComponent implements OnInit {
   private alertService = inject(AlertService);
   private toastService = inject(ToastService);
+  private authService = inject(AuthService);
   private cdr = inject(ChangeDetectorRef);
+
+  get canWrite(): boolean {
+    return this.authService.canWrite();
+  }
 
   alerts: VehicleAlert[] = [];
   loading = true;

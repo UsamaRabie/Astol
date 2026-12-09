@@ -1,6 +1,7 @@
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from accounts.permissions import IsOperatorOrAdmin
 from .models import VehicleAlert
 from .serializers import VehicleAlertSerializer
 
@@ -8,7 +9,8 @@ from .serializers import VehicleAlertSerializer
 class VehicleAlertViewSet(viewsets.ModelViewSet):
     queryset = VehicleAlert.objects.all().select_related('vehicle').order_by('-created_at')
     serializer_class = VehicleAlertSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    # Reporters keep read-only access; only operators and admins can change alerts.
+    permission_classes = [IsOperatorOrAdmin]
 
     def get_queryset(self):
         qs = super().get_queryset()

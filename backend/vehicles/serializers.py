@@ -170,9 +170,18 @@ class VehicleCreateUpdateSerializer(CleanNullFieldsMixin, serializers.ModelSeria
             validated_data.pop('vin', None)
         if not validated_data.get('internal_fleet_number'):
             validated_data.pop('internal_fleet_number', None)
+        # The odometer is only changed through the dedicated odometer endpoint,
+        # so every change is validated against the last reading and recorded in history.
+        validated_data.pop('current_odometer', None)
         return super().update(instance, validated_data)
 
 
 class UpdateOdometerSerializer(CleanNullFieldsMixin, serializers.Serializer):
     new_reading = serializers.IntegerField(min_value=0, required=True)
+    source = serializers.ChoiceField(
+        choices=OdometerReading.Source.choices,
+        required=False,
+        default=OdometerReading.Source.MANUAL
+    )
+    date_time = serializers.DateTimeField(required=False, allow_null=True)
     notes = serializers.CharField(required=False, allow_blank=True, allow_null=True, default="")

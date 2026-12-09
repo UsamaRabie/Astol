@@ -393,8 +393,6 @@ import { IconComponent } from '../../shared/components/icon/icon.component';
                   <select [(ngModel)]="editingPermit.status" name="edit_status" class="form-select">
                     <option value="DRAFT">مسودة</option>
                     <option value="APPROVED">معتمد / صادر</option>
-                    <option value="IN_PROGRESS">قيد التنفيذ</option>
-                    <option value="COMPLETED">مكتمل</option>
                     <option value="CANCELLED">ملغي</option>
                   </select>
                 </div>

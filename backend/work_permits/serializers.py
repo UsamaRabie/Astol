@@ -49,6 +49,20 @@ class WorkPermitDetailSerializer(serializers.ModelSerializer):
 
 
 class WorkPermitCreateUpdateSerializer(CleanNullFieldsMixin, serializers.ModelSerializer):
+    # Trip progress is driven by the dedicated actions (start-trip / complete-trip / cancel),
+    # so the form can only create drafts or approved permits and can only edit
+    # draft / approved / cancelled ones.
+    ALLOWED_CREATE_STATUSES = (WorkPermit.Status.DRAFT, WorkPermit.Status.APPROVED)
+    ALLOWED_UPDATE_STATUSES = (
+        WorkPermit.Status.DRAFT,
+        WorkPermit.Status.APPROVED,
+        WorkPermit.Status.CANCELLED,
+    )
+    STATUS_LOCKED_MESSAGE = (
+        'لا يمكن ضبط هذه الحالة من نموذج الإذن. استخدم أزرار (بدء الرحلة) و(الرحلة اكتملت) '
+        'أو زر (إلغاء الإذن) حتى يتم تحديث عداد المركبة وتسجيل الحركة في السجل.'
+    )
+
     permit_number = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     description = serializers.CharField(required=False, allow_blank=True, allow_null=True, default="")
     notes = serializers.CharField(required=False, allow_blank=True, allow_null=True, default="")
@@ -60,6 +74,18 @@ class WorkPermitCreateUpdateSerializer(CleanNullFieldsMixin, serializers.ModelSe
             'id', 'permit_number', 'vehicle', 'driver', 'requesting_department',
             'departure_location', 'destination', 'purpose', 'description', 'departure_date', 'status', 'notes'
         ]
+
+    def validate(self, attrs):
+        status_value = attrs.get('status')
+        if status_value:
+            if self.instance is None:
+                allowed = self.ALLOWED_CREATE_STATUSES
+            else:
+                allowed = self.ALLOWED_UPDATE_STATUSES
+            current_status = getattr(self.instance, 'status', None)
+            if status_value not in allowed and status_value != current_status:
+                raise serializers.ValidationError({'status': self.STATUS_LOCKED_MESSAGE})
+        return attrs
 
     def create(self, validated_data):
         if not validated_data.get('permit_number'):

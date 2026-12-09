@@ -1,7 +1,11 @@
 # See https://docs.github.com/get-started/getting-started-with-git/ignoring-files for more about ignoring files.
 
 # Compiled output
-/dist
+# The production build in dist/ is committed on purpose: the launcher serves it
+# so students never need Node.js. Only Angular's cache and temp folders are ignored.
+/dist/*
+!/dist/astol-frontend/
+!/dist/astol-frontend/**
 /tmp
 /out-tsc
 /bazel-out
