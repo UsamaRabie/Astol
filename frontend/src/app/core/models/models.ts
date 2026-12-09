@@ -380,7 +380,25 @@ export interface ForecastItem {
   unit?: string;
   due_in_km?: number | null;
   due_in_days?: number | null;
+  /** Odometer reading the due distance was measured from, when it is not the current one. */
+  odometer_basis?: number | null;
   expiry_date?: string;
+}
+
+export interface ForecastOdometer {
+  current: number;
+  reliable: boolean;
+  note: string | null;
+  trusted: number;
+  trusted_at: string | null;
+  latest_at: string | null;
+  jump: {
+    from: number;
+    to: number;
+    delta: number;
+    direction: 'up' | 'down';
+    at: string;
+  } | null;
 }
 
 export interface VehicleForecast {
@@ -392,6 +410,7 @@ export interface VehicleForecast {
   status: string;
   status_display: string;
   current_odometer: number;
+  odometer: ForecastOdometer;
   period: { days: number; start: string; end: string };
   currency: string;
   driving: {
@@ -443,6 +462,7 @@ export interface FleetForecastRow {
   unpriced_items: number;
   due_items: number;
   documents_due: number;
+  odometer_reliable: boolean;
 }
 
 export interface FleetForecast {
@@ -460,6 +480,7 @@ export interface FleetForecast {
     documents_due: number;
     unpriced_items: number;
     projected_km: number;
+    vehicles_with_unreliable_odometer: number;
   };
   vehicles: FleetForecastRow[];
   generated_at: string;

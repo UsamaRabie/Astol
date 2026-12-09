@@ -98,6 +98,14 @@ def _fuel_label(raw):
     return FUEL_TYPE_LABELS.get(raw, raw)
 
 
+def _basis(odometer, reference):
+    """The reading a due distance was measured from, when it is not the current
+    one (an odometer jump pushed the current reading onto another scale)."""
+    if reference is None or reference == odometer.current:
+        return None
+    return reference
+
+
 class FleetContext:
     """
     Fleet-wide reference values used as a fallback when one vehicle does not
@@ -291,6 +299,124 @@ def _driving_stats(vehicle, today, since):
     }
 
 
+def _is_implausible_interval(start_dt, start_km, end_dt, end_km):
+    """A jump no vehicle could drive: too far for one interval, too fast per day,
+    or an odometer that runs backwards."""
+    km = end_km - start_km
+    days = _days(start_dt, end_dt)
+    if km < 0:
+        return True
+    return km > MAX_SEGMENT_KM or (days >= 1 and (km / days) > MAX_DAILY_KM)
+
+
+class OdometerTrust:
+    """
+    What the odometer series can be trusted for.
+
+    A reading that jumps by more than a vehicle can drive splits the series into
+    two scales: the readings recorded before the jump and the ones recorded
+    after it. Subtracting one scale from the other is what produces numbers like
+    "متأخرة 115,350 كم", so a distance due is measured on the scale of the record
+    it belongs to instead:
+
+    * a record made before the jump is measured from the last trustworthy
+      reading, i.e. the newest one still on the old scale;
+    * a record made after the jump is measured from the current reading;
+    * when neither scale can answer, the distance is left unmeasured instead of
+      guessed.
+    """
+
+    def __init__(self, vehicle):
+        readings = sorted(
+            (row['date_time'], int(row['reading']))
+            for row in vehicle.odometer_readings.values('reading', 'date_time')
+            if row['date_time'] is not None
+        )
+        self.current = readings[-1][1] if readings else int(vehicle.current_odometer or 0)
+        self.current_at = readings[-1][0] if readings else None
+        self.trusted = self.current
+        self.trusted_at = self.current_at
+        self.jump = None
+
+        # The newest interval no vehicle could have driven. Earlier ones are
+        # already handled by the driving rate, which drops every bad interval.
+        break_at = None
+        for index in range(len(readings) - 1):
+            if _is_implausible_interval(*readings[index], *readings[index + 1]):
+                break_at = index
+        if break_at is None:
+            return
+
+        before_dt, before_km = readings[break_at]
+        after_dt, after_km = readings[break_at + 1]
+        rising = after_km > before_km
+
+        # A jump that was corrected later (the series came back to the old
+        # scale) was a single mistyped reading, and the newest reading is the
+        # trustworthy one again.
+        if rising and any(
+            km <= before_km + MAX_SEGMENT_KM for _, km in readings[break_at + 1:]
+        ):
+            return
+
+        self.jump = {
+            'from': before_km,
+            'to': after_km,
+            'delta': after_km - before_km,
+            'at': after_dt,
+            'days': round(_days(before_dt, after_dt), 3),
+            'direction': 'up' if rising else 'down',
+        }
+        if rising:
+            self.trusted = before_km
+            self.trusted_at = before_dt
+        else:
+            self.trusted = self.current
+            self.trusted_at = self.current_at
+
+    @property
+    def reliable(self):
+        return self.jump is None
+
+    def reference_odometer(self, baseline_km):
+        """
+        The reading a due distance recorded at ``baseline_km`` is measured
+        against, or None when the two are on different scales and no honest
+        distance can be computed.
+        """
+        if self.jump is None:
+            return self.current
+        if baseline_km is None:
+            return self.trusted
+        if self.jump['direction'] == 'up':
+            if baseline_km >= self.jump['to']:
+                return self.current
+            if baseline_km <= self.jump['from']:
+                return self.trusted
+            return None
+        # The odometer was reset downwards: only records made after the reset
+        # can be measured from the current reading.
+        if baseline_km <= self.jump['to']:
+            return self.current
+        return None
+
+    def note(self):
+        """One sentence for the card, or None when the series is clean."""
+        if self.jump is None:
+            return None
+        jump = self.jump
+        if jump['direction'] == 'up':
+            return (
+                f"قفزة {jump['delta']:,} كم من {jump['from']:,} لـ{jump['to']:,} كم في نفس اليوم، "
+                f"فاتستبعدت من معدل التحرك. استحقاق المسافة محسوب على آخر قراءة موثوقة قبلها "
+                f"({self.trusted:,} كم) مش على القراءة القافزة. راجع سجل العداد لو القراءة مسجلة غلط."
+            )
+        return (
+            f"قراءة العداد رجعت لرقم أقل ({jump['from']:,} → {jump['to']:,} كم)، "
+            f"فمش ممكن قياس استحقاق المسافة للبنود المسجلة قبلها."
+        )
+
+
 def _consumption_samples(vehicle):
     """
     Litres per 100 km, measured between two consecutive fuel fills: the fuel
@@ -358,6 +484,7 @@ def vehicle_forecast(vehicle, ctx=None, days=30):
     items = []
 
     # 1) Driving rate -------------------------------------------------------
+    odometer = OdometerTrust(vehicle)
     stats = _driving_stats(vehicle, today, ctx.since)
     km_per_day = stats['km_per_day']
     driving_basis = 'vehicle'
@@ -392,7 +519,7 @@ def vehicle_forecast(vehicle, ctx=None, days=30):
         driving_note = "لا توجد أي بيانات تحرك مسجلة"
         notes.append("مفيش أي قراءات عداد أو رحلات مسجلة، فمفيش معدل تحرك ولا توقع وقود.")
 
-    if stats['rejected_segments']:
+    if odometer.reliable and stats['rejected_segments']:
         notes.append(
             f"اتستبعدت {stats['rejected_segments']} فترة من حساب معدل التحرك لأن المسافة بين قراءتين "
             f"غير منطقية (أكثر من {int(MAX_SEGMENT_KM):,} كم في فترة واحدة). لو ده قفزة في قراءة العداد، "
@@ -448,13 +575,21 @@ def vehicle_forecast(vehicle, ctx=None, days=30):
         if last is None:
             continue
 
-        due_km = last.odometer + mtype.recommended_km if mtype.recommended_km else None
+        due_km = (
+            last.odometer + mtype.recommended_km
+            if (mtype.recommended_km and last.odometer is not None)
+            else None
+        )
         due_date = (
             last.maintenance_date + timedelta(days=mtype.recommended_days)
             if mtype.recommended_days
             else None
         )
-        remaining_km = due_km - vehicle.current_odometer if due_km is not None else None
+        # A due distance is only measured against a reading on the same odometer
+        # scale as the record it comes from; after an implausible jump that is
+        # the last trustworthy reading, not the jumped one.
+        reference = odometer.reference_odometer(last.odometer) if due_km is not None else None
+        remaining_km = due_km - reference if (due_km is not None and reference is not None) else None
         remaining_days = (due_date - today).days if due_date is not None else None
 
         km_due = remaining_km is not None and remaining_km <= projected_km
@@ -468,7 +603,9 @@ def vehicle_forecast(vehicle, ctx=None, days=30):
         ) else 'due'
 
         reasons = []
-        if remaining_km is not None:
+        if due_km is not None and remaining_km is None:
+            reasons.append('المسافة مش محسوبة')
+        elif remaining_km is not None:
             reasons.append(f"باقي {remaining_km:,} كم" if remaining_km >= 0 else f"متأخرة {abs(remaining_km):,} كم")
         if remaining_days is not None:
             reasons.append(f"باقي {remaining_days} يوم" if remaining_days >= 0 else f"متأخرة {abs(remaining_days)} يوم")
@@ -479,6 +616,7 @@ def vehicle_forecast(vehicle, ctx=None, days=30):
             'detail': ' / '.join(reasons),
             'due_in_km': remaining_km,
             'due_in_days': remaining_days,
+            'odometer_basis': _basis(odometer, reference),
             'amount': _round(estimate),
             'status': status,
         }
@@ -495,15 +633,26 @@ def vehicle_forecast(vehicle, ctx=None, days=30):
     parts_unpriced = 0
 
     for vehicle_part in vehicle.parts.select_related('part'):
-        remaining_km = vehicle_part.next_replacement_km - vehicle.current_odometer
+        reference = odometer.reference_odometer(vehicle_part.installation_odometer)
+        remaining_km = (
+            vehicle_part.next_replacement_km - reference if reference is not None else None
+        )
         remaining_days = (vehicle_part.next_replacement_date - today).days
-        if not (remaining_km <= projected_km or remaining_days <= days):
+        km_due = remaining_km is not None and remaining_km <= projected_km
+        date_due = remaining_days <= days
+        if not (km_due or date_due):
             continue
 
         estimate = _part_cost(vehicle, vehicle_part, ctx)
-        status = 'overdue' if remaining_km <= 0 or remaining_days <= 0 else 'due'
+        status = (
+            'overdue'
+            if (remaining_km is not None and remaining_km <= 0) or remaining_days <= 0
+            else 'due'
+        )
         reasons = []
-        if remaining_km <= 0:
+        if remaining_km is None:
+            reasons.append('المسافة مش محسوبة')
+        elif remaining_km <= 0:
             reasons.append(f"متأخرة {abs(remaining_km):,} كم")
         else:
             reasons.append(f"باقي {remaining_km:,} كم")
@@ -518,6 +667,7 @@ def vehicle_forecast(vehicle, ctx=None, days=30):
             'detail': ' / '.join(reasons),
             'due_in_km': remaining_km,
             'due_in_days': remaining_days,
+            'odometer_basis': _basis(odometer, reference),
             'amount': _round(estimate),
             'status': status,
         }
@@ -603,6 +753,25 @@ def vehicle_forecast(vehicle, ctx=None, days=30):
         'status': vehicle.status,
         'status_display': vehicle.get_status_display(),
         'current_odometer': vehicle.current_odometer,
+        'odometer': {
+            'current': odometer.current,
+            'reliable': odometer.reliable,
+            'note': odometer.note(),
+            'trusted': odometer.trusted,
+            'trusted_at': odometer.trusted_at.isoformat() if odometer.trusted_at else None,
+            'latest_at': odometer.current_at.isoformat() if odometer.current_at else None,
+            'jump': (
+                {
+                    'from': odometer.jump['from'],
+                    'to': odometer.jump['to'],
+                    'delta': odometer.jump['delta'],
+                    'direction': odometer.jump['direction'],
+                    'at': odometer.jump['at'].isoformat(),
+                }
+                if odometer.jump
+                else None
+            ),
+        },
         'period': {
             'days': days,
             'start': today.isoformat(),
@@ -703,6 +872,7 @@ def fleet_forecast(days=30):
     due_items = 0
     documents_due = 0
     projected_km_total = 0
+    unreliable_odometer = 0
 
     for vehicle in vehicles:
         data = vehicle_forecast(vehicle, ctx=ctx, days=days)
@@ -717,6 +887,8 @@ def fleet_forecast(days=30):
         documents_due += len(data['documents']['due'])
         if due or data['documents']['due']:
             vehicles_with_needs += 1
+        if not data['odometer']['reliable']:
+            unreliable_odometer += 1
 
         rows.append({
             'vehicle_id': data['vehicle_id'],
@@ -736,6 +908,7 @@ def fleet_forecast(days=30):
             'unpriced_items': data['unpriced_items'],
             'due_items': len(due),
             'documents_due': len(data['documents']['due']),
+            'odometer_reliable': data['odometer']['reliable'],
         })
 
     rows.sort(key=lambda r: r['total'], reverse=True)
@@ -760,6 +933,7 @@ def fleet_forecast(days=30):
             'documents_due': documents_due,
             'unpriced_items': unpriced_items,
             'projected_km': projected_km_total,
+            'vehicles_with_unreliable_odometer': unreliable_odometer,
         },
         'vehicles': rows,
         'generated_at': timezone.now().isoformat(),

@@ -135,7 +135,7 @@ class VehicleForecastTests(ForecastTestBase):
         self.assertIsNone(data['documents']['due'][0]['amount'])
         self.assertEqual(data['unpriced_items'], 1)
 
-    def test_odometer_jump_is_ignored_instead_of_inflating_the_forecast(self):
+    def test_odometer_jump_is_flagged_and_kept_out_of_the_driving_rate(self):
         # A mistyped reading: the same day jumps from 10,000 to 160,000 km.
         OdometerReading.objects.create(
             vehicle=self.vehicle, reading=160000, date_time=timezone.now()
@@ -145,7 +145,92 @@ class VehicleForecastTests(ForecastTestBase):
 
         self.assertAlmostEqual(data['driving']['km_per_day'], 33.3, places=1)
         self.assertEqual(data['driving']['projected_km'], 1000)
-        self.assertTrue(any('غير منطقية' in note for note in data['notes']))
+        self.assertFalse(data['odometer']['reliable'])
+        self.assertEqual(data['odometer']['current'], 160000)
+        self.assertEqual(data['odometer']['trusted'], 10000)
+        self.assertEqual(data['odometer']['jump']['from'], 10000)
+        self.assertEqual(data['odometer']['jump']['to'], 160000)
+        self.assertEqual(data['odometer']['jump']['delta'], 150000)
+        self.assertIn('قفزة', data['odometer']['note'])
+        self.assertIn('10,000 كم', data['odometer']['note'])
+        # The jump is explained once, in the odometer block, not twice.
+        self.assertFalse(any('فترة' in note for note in data['notes']))
+
+    def test_clean_odometer_series_is_reported_as_reliable(self):
+        data = vehicle_forecast(self.vehicle, days=30)
+
+        self.assertTrue(data['odometer']['reliable'])
+        self.assertIsNone(data['odometer']['jump'])
+        self.assertEqual(data['odometer']['trusted'], 10000)
+        self.assertEqual(data['notes'], [])
+
+    def test_km_due_after_a_jump_is_measured_from_the_last_trustworthy_reading(self):
+        catalog = PartCatalog.objects.create(name='فحمات اختبار', default_interval_km=10000)
+        VehiclePart.objects.create(
+            vehicle=self.vehicle,
+            part=catalog,
+            installation_odometer=5000,
+            interval_km=10000,
+            interval_days=365,
+            next_replacement_km=10800,
+            next_replacement_date=self.today + timedelta(days=300),
+        )
+        OdometerReading.objects.create(
+            vehicle=self.vehicle, reading=160000, date_time=timezone.now()
+        )
+
+        data = vehicle_forecast(self.vehicle, days=30)
+
+        # 10,800 - 10,000, not 10,800 - 160,000: the jump is not a distance.
+        due = data['parts']['due'][0]
+        self.assertEqual(due['due_in_km'], 800)
+        self.assertEqual(due['odometer_basis'], 10000)
+        self.assertEqual(due['status'], 'due')
+        self.assertIn('باقي 800 كم', due['detail'])
+
+    def test_part_recorded_after_the_jump_is_measured_from_the_current_reading(self):
+        catalog = PartCatalog.objects.create(name='فلتر بعد القفزة', default_interval_km=5000)
+        VehiclePart.objects.create(
+            vehicle=self.vehicle,
+            part=catalog,
+            installation_odometer=160000,
+            interval_km=5000,
+            interval_days=365,
+            next_replacement_km=160900,
+            next_replacement_date=self.today + timedelta(days=300),
+        )
+        OdometerReading.objects.create(
+            vehicle=self.vehicle, reading=160000, date_time=timezone.now()
+        )
+
+        data = vehicle_forecast(self.vehicle, days=30)
+
+        due = data['parts']['due'][0]
+        self.assertEqual(due['due_in_km'], 900)
+        self.assertIsNone(due['odometer_basis'])
+
+    def test_periodic_maintenance_after_a_jump_uses_the_last_trustworthy_reading(self):
+        mtype = MaintenanceType.objects.create(
+            name='صيانة اختبار 1,000 كم', is_periodic=True,
+            recommended_km=1000, recommended_days=180,
+        )
+        MaintenanceRecord.objects.create(
+            vehicle=self.vehicle,
+            maintenance_type=mtype,
+            maintenance_date=self.today - timedelta(days=10),
+            odometer=9500,
+            cost=Decimal('100.00'),
+            status=MaintenanceRecord.Status.COMPLETED,
+        )
+        OdometerReading.objects.create(
+            vehicle=self.vehicle, reading=160000, date_time=timezone.now()
+        )
+
+        data = vehicle_forecast(self.vehicle, days=30)
+
+        due = data['maintenance']['due'][0]
+        self.assertEqual(due['due_in_km'], 500)
+        self.assertEqual(due['odometer_basis'], 10000)
 
     def test_vehicle_without_history_falls_back_to_fleet_rate(self):
         bare = Vehicle.objects.create(
@@ -204,6 +289,16 @@ class FleetForecastTests(ForecastTestBase):
         )
         self.assertAlmostEqual(fleet['totals']['fuel'], 200.0 + 100.0, places=1)
         self.assertEqual(len(fleet['vehicles']), 2)
+
+    def test_fleet_counts_vehicles_with_an_unreliable_odometer(self):
+        OdometerReading.objects.create(
+            vehicle=self.vehicle, reading=160000, date_time=timezone.now()
+        )
+
+        fleet = fleet_forecast(days=30)
+
+        self.assertEqual(fleet['totals']['vehicles_with_unreliable_odometer'], 1)
+        self.assertFalse(fleet['vehicles'][0]['odometer_reliable'])
 
     def test_fleet_rows_are_sorted_by_cost(self):
         Vehicle.objects.create(

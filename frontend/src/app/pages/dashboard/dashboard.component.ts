@@ -289,6 +289,10 @@ import { IconComponent } from '../../shared/components/icon/icon.component';
           <div style="font-size: 11px; color: #92400e; margin-top: 6px;" *ngIf="fleetForecast.totals.unpriced_items > 0">
             {{ fleetForecast.totals.unpriced_items }} بند مستحق من غير تكلفة مسجلة في النظام، فمش داخل في الإجمالي.
           </div>
+
+          <div style="font-size: 11px; color: #b45309; margin-top: 6px;" *ngIf="fleetForecast.totals.vehicles_with_unreliable_odometer > 0">
+            {{ fleetForecast.totals.vehicles_with_unreliable_odometer }} مركبة فيها قراءة عداد غير موثوقة (قفزة في القراءة)، فاستحقاق المسافة عندها محسوب على آخر قراءة موثوقة قبل القفزة.
+          </div>
         </div>
 
         <!-- Section 2: Distribution & Monthly Performance -->

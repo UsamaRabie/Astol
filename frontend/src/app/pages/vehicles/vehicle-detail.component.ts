@@ -148,6 +148,16 @@ import { IconComponent } from '../../shared/components/icon/icon.component';
           </div>
         </div>
 
+        <!-- تحذير: قراءة عداد غير موثوقة -->
+        <div *ngIf="forecast.odometer && !forecast.odometer.reliable"
+             style="margin-top: 1rem; background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 0.6rem 0.85rem; display: flex; gap: 8px; align-items: flex-start;">
+          <app-icon name="alert-triangle" [size]="15" style="color: #dc2626; flex-shrink: 0; margin-top: 2px;"></app-icon>
+          <div style="font-size: 11.5px; color: #991b1b; line-height: 1.75;">
+            <strong>قراءة العداد غير موثوقة.</strong>
+            {{ forecast.odometer.note }}
+          </div>
+        </div>
+
         <!-- التجميعات -->
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.75rem; margin-top: 1rem;">
           <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 0.7rem 0.9rem;">
@@ -224,7 +234,12 @@ import { IconComponent } from '../../shared/components/icon/icon.component';
                     {{ item.label }}
                     <span class="badge badge-danger" *ngIf="item.status === 'overdue'" style="font-size: 10px; margin-inline-start: 6px;">متأخر</span>
                   </td>
-                  <td style="color: #475569;">{{ item.detail }}</td>
+                  <td style="color: #475569;">
+                    {{ item.detail }}
+                    <span *ngIf="item.odometer_basis" style="color: #b45309; font-size: 11px;">
+                      · الأساس {{ item.odometer_basis | number }} كم
+                    </span>
+                  </td>
                   <td style="font-weight: 700; text-align: left;" [style.color]="item.amount === null ? '#94a3b8' : '#0f172a'">
                     {{ item.amount === null ? 'غير مقدر' : (item.amount | number:'1.2-2') + ' ' + forecast.currency }}
                   </td>
