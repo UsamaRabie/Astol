@@ -6,7 +6,7 @@ import { DashboardService } from '../../core/services/dashboard.service';
 import { MaintenanceService } from '../../core/services/maintenance.service';
 import { ToastService } from '../../core/services/toast.service';
 import { AuthService } from '../../core/services/auth.service';
-import { DashboardData } from '../../core/models/models';
+import { DashboardData, FleetForecast, FleetForecastRow } from '../../core/models/models';
 import { IconComponent } from '../../shared/components/icon/icon.component';
 
 @Component({
@@ -207,6 +207,90 @@ import { IconComponent } from '../../shared/components/icon/icon.component';
           </div>
         </div>
 
+        <!-- Section 1c: توقع مصاريف واحتياجات الفترة القادمة للأسطول كله -->
+        <div class="card" *ngIf="fleetForecast" style="padding: 1.25rem; border: 1px solid #dbeafe; background: linear-gradient(180deg, #f8fbff 0%, #ffffff 55%);">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <div style="width: 36px; height: 36px; border-radius: 10px; background: #e0f2fe; color: #0284c7; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                <app-icon name="activity" [size]="19"></app-icon>
+              </div>
+              <div>
+                <div style="font-weight: 800; font-size: 14.5px; color: #0f172a;">
+                  توقع الأسطول لـ {{ fleetForecast.period.days }} يوم قادمة
+                </div>
+                <div style="font-size: 11.5px; color: #64748b; margin-top: 2px;">
+                  {{ fleetForecast.totals.vehicles }} مركبة · {{ fleetForecast.totals.due_items }} بند صيانة وقطع مستحق · {{ fleetForecast.totals.documents_due }} وثيقة تحتاج تجديد
+                </div>
+              </div>
+            </div>
+            <a routerLink="/vehicles" class="btn btn-outline btn-sm" style="display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; border-radius: 6px; padding: 4px 10px;">
+              <span>تفاصيل كل مركبة</span>
+              <app-icon name="chevron-left" [size]="12"></app-icon>
+            </a>
+          </div>
+
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 0.75rem; margin-top: 1rem;">
+            <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 0.7rem 0.9rem;">
+              <div style="font-size: 11.5px; color: #64748b; font-weight: 600;">إجمالي التكلفة المتوقعة</div>
+              <div style="font-size: 1.3rem; font-weight: 800; color: #0f172a; line-height: 1.3;">
+                {{ fleetForecast.totals.total | number:'1.0-0' }}
+                <span style="font-size: 11px; font-weight: 600; color: #64748b;">{{ fleetForecast.currency }}</span>
+              </div>
+            </div>
+            <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 0.7rem 0.9rem;">
+              <div style="font-size: 11.5px; color: #64748b; font-weight: 600;">وقود</div>
+              <div style="font-size: 1.3rem; font-weight: 800; color: #ea580c; line-height: 1.3;">
+                {{ fleetForecast.totals.fuel | number:'1.0-0' }}
+                <span style="font-size: 11px; font-weight: 600; color: #64748b;">{{ fleetForecast.currency }}</span>
+              </div>
+            </div>
+            <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 0.7rem 0.9rem;">
+              <div style="font-size: 11.5px; color: #64748b; font-weight: 600;">صيانة وقطع وإصلاحات</div>
+              <div style="font-size: 1.3rem; font-weight: 800; color: #0284c7; line-height: 1.3;">
+                {{ (fleetForecast.totals.maintenance + fleetForecast.totals.parts + fleetForecast.totals.repairs) | number:'1.0-0' }}
+                <span style="font-size: 11px; font-weight: 600; color: #64748b;">{{ fleetForecast.currency }}</span>
+              </div>
+            </div>
+            <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 0.7rem 0.9rem;">
+              <div style="font-size: 11.5px; color: #64748b; font-weight: 600;">المسافة المتوقعة</div>
+              <div style="font-size: 1.3rem; font-weight: 800; color: #059669; line-height: 1.3;">
+                {{ fleetForecast.totals.projected_km | number }}
+                <span style="font-size: 11px; font-weight: 600; color: #64748b;">كم</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="table-container" style="margin-top: 1rem;" *ngIf="topForecastVehicles.length > 0">
+            <table class="table" style="font-size: 12.5px;">
+              <thead>
+                <tr>
+                  <th>المركبة</th>
+                  <th>المسافة المتوقعة</th>
+                  <th>وقود</th>
+                  <th>صيانة وقطع</th>
+                  <th style="text-align: left;">الإجمالي</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let row of topForecastVehicles">
+                  <td style="font-weight: 700; color: #0f172a;">
+                    <a [routerLink]="['/vehicles', row.vehicle_id]" style="color: #0284c7; text-decoration: none;">{{ row.internal_fleet_number }}</a>
+                    <span style="color: #64748b; font-weight: 500;"> · {{ row.make_model }}</span>
+                  </td>
+                  <td>{{ row.projected_km | number }} كم</td>
+                  <td style="color: #ea580c; font-weight: 600;">{{ row.fuel_cost | number:'1.0-0' }}</td>
+                  <td style="color: #0284c7; font-weight: 600;">{{ (row.maintenance_cost + row.parts_cost + row.repairs_cost) | number:'1.0-0' }}</td>
+                  <td style="font-weight: 800; text-align: left;">{{ row.total | number:'1.0-0' }} {{ fleetForecast.currency }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div style="font-size: 11px; color: #92400e; margin-top: 6px;" *ngIf="fleetForecast.totals.unpriced_items > 0">
+            {{ fleetForecast.totals.unpriced_items }} بند مستحق من غير تكلفة مسجلة في النظام، فمش داخل في الإجمالي.
+          </div>
+        </div>
+
         <!-- Section 2: Distribution & Monthly Performance -->
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.5rem;">
           <!-- Vehicle Status Breakdown -->
@@ -399,6 +483,7 @@ export class DashboardComponent implements OnInit {
   private cdr = inject(ChangeDetectorRef);
 
   data: DashboardData | null = null;
+  fleetForecast: FleetForecast | null = null;
   loading = true;
   error = false;
   errorMessage = '';
@@ -406,6 +491,10 @@ export class DashboardComponent implements OnInit {
 
   get canWrite(): boolean {
     return this.authService.canWrite();
+  }
+
+  get topForecastVehicles(): FleetForecastRow[] {
+    return (this.fleetForecast?.vehicles || []).slice(0, 5);
   }
 
   ngOnInit(): void {
@@ -417,6 +506,13 @@ export class DashboardComponent implements OnInit {
     this.error = false;
     this.errorMessage = '';
     this.cdr.markForCheck();
+    this.dashboardService.getFleetForecast().subscribe({
+      next: (f) => {
+        this.fleetForecast = f;
+        this.cdr.markForCheck();
+      },
+      error: () => {}
+    });
     this.dashboardService.getDashboardData().pipe(
       timeout(8000),
       catchError((err) => {

@@ -6,6 +6,7 @@ from accounts.permissions import IsOperatorOrAdmin, IsAdminOrReadOnly, IsAdminUs
 from audit.utils import log_action
 from audit.models import AuditLog
 from maintenance.services import MaintenanceRuleEngine
+from .forecast import vehicle_forecast, fleet_forecast as build_fleet_forecast
 from .models import (
     Vehicle, VehicleType, OdometerReading, VehicleDocument,
     VehicleModel, VehicleColor, Department
@@ -17,6 +18,15 @@ from .serializers import (
     UpdateOdometerSerializer, VehicleModelSerializer,
     VehicleColorSerializer, DepartmentSerializer
 )
+
+
+def _forecast_days(request, default=30):
+    """Period length in days, clamped to a sane range so a bad query string cannot blow up the math."""
+    try:
+        days = int(request.query_params.get('days', default))
+    except (TypeError, ValueError):
+        days = default
+    return max(1, min(days, 120))
 
 
 class VehicleTypeViewSet(viewsets.ModelViewSet):
@@ -219,6 +229,21 @@ class VehicleViewSet(viewsets.ModelViewSet):
         vehicle = self.get_object()
         docs = vehicle.documents.all()
         return Response(VehicleDocumentSerializer(docs, many=True).data)
+
+    @action(detail=True, methods=['get'], url_path='forecast')
+    def forecast(self, request, pk=None):
+        """
+        توقع مصاريف واحتياجات الفترة القادمة لهذه المركبة، محسوب من بيانات النظام.
+        """
+        vehicle = self.get_object()
+        return Response(vehicle_forecast(vehicle, days=_forecast_days(request)))
+
+    @action(detail=False, methods=['get'], url_path='fleet-forecast')
+    def fleet_forecast(self, request):
+        """
+        توقع الأسطول كامل: إجمالي التكلفة المتوقعة وتفصيلها لكل مركبة.
+        """
+        return Response(build_fleet_forecast(days=_forecast_days(request)))
 
     @action(detail=True, methods=['post'], url_path='evaluate')
     def evaluate(self, request, pk=None):

@@ -368,6 +368,103 @@ export interface DashboardData {
   critical_alerts: VehicleAlert[];
 }
 
+// --- توقع المصاريف والاحتياجات للفترة القادمة ---
+
+export interface ForecastItem {
+  kind: 'fuel' | 'maintenance' | 'part' | 'document' | 'repairs';
+  label: string;
+  detail: string;
+  amount: number | null;
+  status: 'due' | 'overdue' | 'reserve';
+  quantity?: number;
+  unit?: string;
+  due_in_km?: number | null;
+  due_in_days?: number | null;
+  expiry_date?: string;
+}
+
+export interface VehicleForecast {
+  vehicle_id: number;
+  internal_fleet_number: string;
+  plate_number: string;
+  make: string;
+  model: string;
+  status: string;
+  status_display: string;
+  current_odometer: number;
+  period: { days: number; start: string; end: string };
+  currency: string;
+  driving: {
+    km_per_day: number;
+    projected_km: number;
+    basis: 'vehicle' | 'fleet' | 'none';
+    basis_note: string;
+    confidence: 'high' | 'medium' | 'low' | 'none';
+    confidence_label: string;
+    observed_km: number;
+    observed_days: number;
+    segments: number;
+  };
+  fuel: {
+    consumption_l_per_100km: number;
+    consumption_basis: string;
+    liters: number;
+    price_per_liter: number;
+    price_basis: string;
+    cost: number;
+  };
+  maintenance: { due: ForecastItem[]; cost: number; unpriced: number };
+  parts: { due: ForecastItem[]; cost: number; unpriced: number };
+  repairs: { monthly_average: number; records_last_year: number };
+  documents: { due: ForecastItem[] };
+  items: ForecastItem[];
+  total: number;
+  unpriced_items: number;
+  open_alerts: number;
+  notes: string[];
+  generated_at: string;
+}
+
+export interface FleetForecastRow {
+  vehicle_id: number;
+  internal_fleet_number: string;
+  plate_number: string;
+  make_model: string;
+  status: string;
+  status_display: string;
+  km_per_day: number;
+  projected_km: number;
+  confidence: string;
+  fuel_cost: number;
+  maintenance_cost: number;
+  parts_cost: number;
+  repairs_cost: number;
+  total: number;
+  unpriced_items: number;
+  due_items: number;
+  documents_due: number;
+}
+
+export interface FleetForecast {
+  period: { days: number; start: string; end: string };
+  currency: string;
+  totals: {
+    fuel: number;
+    maintenance: number;
+    parts: number;
+    repairs: number;
+    total: number;
+    vehicles: number;
+    vehicles_with_needs: number;
+    due_items: number;
+    documents_due: number;
+    unpriced_items: number;
+    projected_km: number;
+  };
+  vehicles: FleetForecastRow[];
+  generated_at: string;
+}
+
 export interface ReportData {
   report_type: string;
   title: string;

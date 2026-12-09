@@ -5,7 +5,7 @@ import { Observable } from 'rxjs';
 import {
   Vehicle, VehicleType, OdometerReading, VehicleDocument,
   VehiclePart, PartCatalog, PartMovement, VehicleModel, VehicleColor, Department,
-  PaginatedResponse
+  VehicleForecast, FleetForecast, PaginatedResponse
 } from '../models/models';
 
 @Injectable({
@@ -76,6 +76,19 @@ export class FleetService {
 
   evaluateVehicle(vehicleId: number): Observable<any> {
     return this.http.post(`${this.apiUrl}/vehicles/${vehicleId}/evaluate/`, {});
+  }
+
+  // توقع المصاريف والاحتياجات للفترة القادمة (محسوب في الباك إند من بيانات النظام)
+  getVehicleForecast(vehicleId: number, days: number = 30): Observable<VehicleForecast> {
+    return this.http.get<VehicleForecast>(`${this.apiUrl}/vehicles/${vehicleId}/forecast/`, {
+      params: { days }
+    });
+  }
+
+  getFleetForecast(days: number = 30): Observable<FleetForecast> {
+    return this.http.get<FleetForecast>(`${this.apiUrl}/vehicles/fleet-forecast/`, {
+      params: { days }
+    });
   }
 
   // Vehicle Types
