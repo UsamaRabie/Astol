@@ -81,52 +81,106 @@ if (Test-Path (Join-Path $rootDir ".git")) {
 # 2. Check Python and Virtual Environment
 # ------------------------------------------------------------------------------
 Write-Step "Checking Python environment..."
-$pythonCmd = $null
-if (Test-Path (Join-Path $backendDir "venv\Scripts\python.exe")) {
-    $pythonCmd = Join-Path $backendDir "venv\Scripts\python.exe"
-} else {
-    $candidates = @("python", "py", "python3")
-    foreach ($c in $candidates) {
-        try {
-            $ver = & $c --version 2>&1
-            if ($LASTEXITCODE -eq 0) {
-                $pythonCmd = $c
-                break
-            }
-        } catch {}
-    }
+$venvPython = Join-Path $backendDir "venv\Scripts\python.exe"
+
+function Get-PythonVersionInfo {
+    param([string]$Exe)
+    try {
+        $raw = & $Exe -c "import sys; print('%d.%d' % (sys.version_info[0], sys.version_info[1]))" 2>&1
+        if ($LASTEXITCODE -ne 0) { return $null }
+        $txt = ($raw | Out-String).Trim()
+        if ($txt -match '^(\d+)\.(\d+)$') {
+            return [pscustomobject]@{ Text = $txt; Major = [int]$Matches[1]; Minor = [int]$Matches[2] }
+        }
+    } catch {}
+    return $null
 }
 
-if (-not $pythonCmd) {
-    Write-Err "Python was not found on this machine!"
-    Write-Host "Please install Python 3.10+ from https://www.python.org/downloads/" -ForegroundColor White
-    Write-Host "Be sure to check 'Add Python to PATH' during installation." -ForegroundColor Yellow
+function Stop-AstolLauncher {
+    param([string]$Message)
+    Write-Err $Message
+    Write-Host "The application was NOT started. Fix the problem above and run the launcher again." -ForegroundColor Yellow
     Read-Host "Press Enter to exit..."
     exit 1
 }
 
-$venvPython = Join-Path $backendDir "venv\Scripts\python.exe"
+$pythonCmd = $null
+$pythonVersion = $null
+
+if (Test-Path $venvPython) {
+    $pythonVersion = Get-PythonVersionInfo -Exe $venvPython
+    if ($pythonVersion) {
+        $pythonCmd = $venvPython
+    } else {
+        Write-Warn "The existing virtual environment is not usable and will be recreated."
+        Remove-Item -Recurse -Force (Join-Path $backendDir "venv") -ErrorAction SilentlyContinue
+    }
+}
+
+if (-not $pythonCmd) {
+    $candidates = @("python", "py", "python3")
+    foreach ($c in $candidates) {
+        $v = Get-PythonVersionInfo -Exe $c
+        if ($v) {
+            $pythonCmd = $c
+            $pythonVersion = $v
+            break
+        }
+    }
+}
+
+if (-not $pythonCmd -or -not $pythonVersion) {
+    Stop-AstolLauncher "Python was not found on this machine."
+}
+
+if ($pythonVersion.Major -lt 3 -or ($pythonVersion.Major -eq 3 -and $pythonVersion.Minor -lt 8)) {
+    Write-Err "Python $($pythonVersion.Text) is too old for this project."
+    Write-Host "Astol needs Python 3.8 or newer (3.12 recommended)." -ForegroundColor White
+    Write-Host "Install it from https://www.python.org/downloads/ and tick 'Add Python to PATH'." -ForegroundColor Yellow
+    Stop-AstolLauncher "Unsupported Python version: $($pythonVersion.Text)"
+}
+
+Write-Success "Python $($pythonVersion.Text) detected."
+
+function Install-BackendRequirements {
+    param([string]$Py, [string]$Reason)
+    $reqPath = Join-Path $backendDir "requirements.txt"
+    Write-Step "Installing backend dependencies ($Reason)..."
+    $pipOut = & $Py -m pip install -r $reqPath --disable-pip-version-check 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        $pipOut | Select-Object -Last 25 | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
+        Stop-AstolLauncher "Installing backend dependencies failed (pip exit code $LASTEXITCODE)."
+    }
+    Write-Success "Backend dependencies installed."
+}
+
+function Assert-DjangoInstalled {
+    param([string]$Py)
+    $djangoOut = & $Py -c "import django; print(django.get_version())" 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        $djangoOut | Select-Object -Last 15 | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
+        Stop-AstolLauncher "Django is not installed in the backend virtual environment."
+    }
+    $djangoVersion = ($djangoOut | Out-String).Trim()
+    Write-Success "Django $djangoVersion is ready."
+}
+
 if (-not (Test-Path $venvPython)) {
     Write-Step "Creating virtual environment (venv) for the first time..."
     & $pythonCmd -m venv (Join-Path $backendDir "venv")
     if (-not (Test-Path $venvPython)) {
-        Write-Err "Failed to create virtual environment."
-        exit 1
+        Stop-AstolLauncher "Failed to create the Python virtual environment."
     }
     Write-Success "Virtual environment created."
-
-    Write-Step "Installing backend dependencies (requirements.txt)..."
-    & $venvPython -m pip install --upgrade pip --quiet
-    & $venvPython -m pip install -r (Join-Path $backendDir "requirements.txt") --quiet
-    Write-Success "Dependencies installed successfully."
+    Install-BackendRequirements -Py $venvPython -Reason "first run"
 } else {
     $djangoCheck = & $venvPython -c "import django" 2>&1
     if ($LASTEXITCODE -ne 0) {
-        Write-Step "Updating backend dependencies (requirements.txt)..."
-        & $venvPython -m pip install -r (Join-Path $backendDir "requirements.txt") --quiet
-        Write-Success "Dependencies updated."
+        Install-BackendRequirements -Py $venvPython -Reason "missing packages"
     }
 }
+
+Assert-DjangoInstalled -Py $venvPython
 
 # ------------------------------------------------------------------------------
 # 3. Check & Auto-Recover Configuration (.env)
@@ -187,6 +241,38 @@ GEMINI_API_KEY=
     }
 }
 
+# ------------------------------------------------------------------------------
+# 3.1 Guarantee a unique SECRET_KEY on this machine (never a shared/public value)
+# ------------------------------------------------------------------------------
+function New-AstolSecretKey {
+    $bytes = New-Object 'System.Byte[]' 48
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $rng.GetBytes($bytes)
+    $rng.Dispose()
+    return ([Convert]::ToBase64String($bytes) -replace '[^A-Za-z0-9]', '')
+}
+
+$secretLines = @()
+if (Test-Path $envFile) { $secretLines = @(Get-Content $envFile -Encoding UTF8) }
+$secretIndex = -1
+for ($i = 0; $i -lt $secretLines.Count; $i++) {
+    if ($secretLines[$i] -match '^\s*SECRET_KEY\s*=') { $secretIndex = $i; break }
+}
+$currentSecret = ""
+if ($secretIndex -ge 0) {
+    $currentSecret = ($secretLines[$secretIndex] -split '=', 2)[1].Trim().Trim('"').Trim("'")
+}
+if ([string]::IsNullOrWhiteSpace($currentSecret) -or $currentSecret -like 'django-insecure*') {
+    $newSecret = New-AstolSecretKey
+    if ($secretIndex -ge 0) { $secretLines[$secretIndex] = "SECRET_KEY=$newSecret" }
+    else { $secretLines += "SECRET_KEY=$newSecret" }
+    # Written as UTF-8 without BOM so every .env reader sees a clean SECRET_KEY line.
+    [System.IO.File]::WriteAllLines($envFile, [string[]]$secretLines, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Success "Generated a unique SECRET_KEY for this machine (saved in backend\.env)."
+} else {
+    Write-Success "Machine SECRET_KEY is present in backend\.env."
+}
+
 $aiKeyStatus = if (-not [string]::IsNullOrWhiteSpace($geminiKeyFound)) { "READY" } else { "MISSING GEMINI_API_KEY" }
 if ($aiKeyStatus -eq "READY") {
     Write-Success "Configuration (.env) and Gemini AI Key are ready!"
@@ -198,14 +284,29 @@ if ($aiKeyStatus -eq "READY") {
 # 4. Database Migrations & Initial Data
 # ------------------------------------------------------------------------------
 Write-Step "Checking database and migrations..."
-& $venvPython (Join-Path $backendDir "manage.py") migrate --noinput | Out-Null
+$migrateOut = & $venvPython (Join-Path $backendDir "manage.py") migrate --noinput 2>&1
+if ($LASTEXITCODE -ne 0) {
+    $migrateOut | Select-Object -Last 25 | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
+    Stop-AstolLauncher "Database migrations failed (exit code $LASTEXITCODE)."
+}
 Write-Success "Database schema is up to date."
 
-$userCount = & $venvPython -c "import os, django; os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'astol_project.settings'); import sys; sys.path.insert(0, r'$backendDir'); django.setup(); from accounts.models import User; print(User.objects.count())" 2>$null
-if ($userCount -match '^\d+$' -and [int]$userCount -eq 0) {
+$userCount = & $venvPython -c "import os, django; os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'astol_project.settings'); import sys; sys.path.insert(0, r'$backendDir'); django.setup(); from accounts.models import User; print(User.objects.count())" 2>&1
+$userCountText = ($userCount | Out-String).Trim()
+if ($userCountText -notmatch '^\d+$') {
+    $userCount | Select-Object -Last 15 | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
+    Stop-AstolLauncher "Could not read the user accounts from the database."
+}
+if ([int]$userCountText -eq 0) {
     Write-Step "Fresh database detected. Seeding demo fleet data (Vehicles, Drivers, Users)..."
-    & $venvPython (Join-Path $backendDir "manage.py") seed_data | Out-Null
+    $seedOut = & $venvPython (Join-Path $backendDir "manage.py") seed_data 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        $seedOut | Select-Object -Last 25 | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
+        Stop-AstolLauncher "Seeding the demo data failed (exit code $LASTEXITCODE)."
+    }
     Write-Success "Demo fleet data and user accounts created successfully!"
+} else {
+    Write-Success "Existing fleet database found ($userCountText users)."
 }
 
 # ------------------------------------------------------------------------------
@@ -215,19 +316,27 @@ $frontendIndex = Join-Path $frontendDir "dist\astol-frontend\browser\index.html"
 if (Test-Path $frontendIndex) {
     Write-Success "Frontend Single-Page App (SPA) build is ready."
 } else {
-    Write-Warn "Frontend dist not found. Attempting to build via npm..."
-    try {
-        $npmVer = npm --version 2>&1
-        if ($LASTEXITCODE -eq 0) {
-            Push-Location $frontendDir
-            npm install --quiet
-            npm run build
-            Pop-Location
-            Write-Success "Frontend built successfully."
-        }
-    } catch {
-        Write-Err "Could not build frontend. Make sure frontend/dist is present."
+    Write-Step "Frontend build not found. Building it now (first run only)..."
+    if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
+        Stop-AstolLauncher "npm was not found. Install Node.js 20+ from https://nodejs.org/ and run the launcher again."
     }
+    Push-Location $frontendDir
+    npm install --no-audit --no-fund
+    $npmInstallCode = $LASTEXITCODE
+    if ($npmInstallCode -eq 0) {
+        npm run build
+        $npmBuildCode = $LASTEXITCODE
+    } else {
+        $npmBuildCode = 1
+    }
+    Pop-Location
+    if ($npmInstallCode -ne 0) {
+        Stop-AstolLauncher "Installing frontend packages failed (npm exit code $npmInstallCode)."
+    }
+    if ($npmBuildCode -ne 0 -or -not (Test-Path $frontendIndex)) {
+        Stop-AstolLauncher "Building the frontend failed (npm exit code $npmBuildCode)."
+    }
+    Write-Success "Frontend built successfully."
 }
 
 # ------------------------------------------------------------------------------
@@ -304,6 +413,33 @@ if (-not (Test-PortOpen -HostName "127.0.0.1" -Port 8000)) {
 } else {
     Write-Success "Backend server is already running on port 8000."
 }
+
+# ------------------------------------------------------------------------------
+# 7.1 Verify the application actually answers before sharing the link
+# ------------------------------------------------------------------------------
+Write-Step "Verifying the application responds..."
+$appAnswers = $false
+for ($attempt = 0; $attempt -lt 15; $attempt++) {
+    try {
+        $probe = Invoke-WebRequest -Uri "http://127.0.0.1:8000/api/auth/me/" -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop
+        $appAnswers = $true
+        break
+    } catch {
+        if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 401) {
+            # 401 means Django is up and the JWT endpoint is answering.
+            $appAnswers = $true
+            break
+        }
+        Start-Sleep -Milliseconds 600
+    }
+}
+if (-not $appAnswers) {
+    Write-Err "The application is not answering on http://127.0.0.1:8000 ."
+    Write-Host "Scroll up: the Django error message is printed above. Fix it and run the launcher again." -ForegroundColor Yellow
+} else {
+    Write-Success "Application is responding correctly."
+}
+$appVerified = $appAnswers
 
 # ------------------------------------------------------------------------------
 # 8. Start Cloudflare Tunnel & Extract Live URL
@@ -419,6 +555,9 @@ Write-Host "     Username:  admin" -ForegroundColor Yellow
 Write-Host "     Password:  Admin@123456" -ForegroundColor Yellow
 Write-Host ""
 Write-Host "  [AI ASSISTANT STATUS]: $aiKeyStatus" -ForegroundColor $(if ($aiKeyStatus -eq "READY") { "Green" } else { "Red" })
+if (-not $appVerified) {
+    Write-Host "  [WARNING] The backend did not answer the health check - the link below may not open. Check the red errors above." -ForegroundColor Red
+}
 Write-Host ""
 Write-Host "  [LOCAL BACKUP LINK] (Only for this PC if needed):" -ForegroundColor DarkGray
 Write-Host "  >>  $localUrl" -ForegroundColor DarkGray

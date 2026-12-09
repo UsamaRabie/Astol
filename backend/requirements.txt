@@ -1,15 +1,29 @@
-asgiref==3.12.1
-charset-normalizer==3.5.1
-Django==6.1.1
-django-cors-headers==4.9.0
-djangorestframework==3.18.1
-djangorestframework_simplejwt==5.5.1
-et_xmlfile==2.0.0
-openpyxl==3.1.5
-pillow==12.3.0
-psycopg2-binary==2.9.13
-PyJWT==2.14.0
-python-dotenv==1.2.3
-reportlab==5.0.1
-sqlparse==0.6.0
-tzdata==2026.4
+# ==============================================================================
+# Astol Fleet Management - Backend dependencies
+# ==============================================================================
+# This file must work on Python 3.8 (school machines) up to Python 3.13.
+# Only direct dependencies are pinned to ranges; pip resolves the supporting
+# packages (asgiref, sqlparse, PyJWT, et_xmlfile ...) to match the interpreter.
+# The Django line is chosen by the Python version that runs the launcher:
+#   3.8 - 3.9  -> Django 4.2 LTS
+#   3.10 - 3.11 -> Django 5.2 LTS
+#   3.12 +     -> Django 6.1
+# ==============================================================================
+
+Django>=4.2,<5.0; python_version < "3.10"
+Django>=5.2,<6.0; python_version >= "3.10" and python_version < "3.12"
+Django>=6.1,<6.2; python_version >= "3.12"
+
+djangorestframework>=3.15,<3.16; python_version < "3.10"
+djangorestframework>=3.18,<4; python_version >= "3.10"
+
+djangorestframework-simplejwt>=5.3,<6
+django-cors-headers>=4.3,<5
+
+python-dotenv>=1.0,<2
+openpyxl>=3.1,<4
+tzdata>=2024.1
+
+# Optional: only needed when the project is connected to PostgreSQL
+# (python init_postgres.py). The launcher runs on SQLite and does not need it.
+# psycopg2-binary>=2.9,<3

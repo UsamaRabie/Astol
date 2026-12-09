@@ -26,11 +26,23 @@ if not os.environ.get('GEMINI_API_KEY', '').strip():
                 os.environ['GEMINI_API_KEY'] = _key
                 break
 
-SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-astol-production-fleet-secret-key-2026-secure-auth')
+SECRET_KEY = (os.environ.get('SECRET_KEY') or '').strip().strip('"').strip("'")
+if not SECRET_KEY or SECRET_KEY.startswith('django-insecure'):
+    # Never sign tokens with a value that is published in the repository.
+    # start.ps1 writes a unique SECRET_KEY into backend/.env so it stays stable between runs.
+    import secrets as _secrets
+    SECRET_KEY = _secrets.token_urlsafe(64)
+    print('[Astol] SECRET_KEY is missing or still the default placeholder. A random key was generated for this process. Run start.ps1 once to store a unique key in backend/.env.')
 
 DEBUG = os.environ.get('DEBUG', 'True') == 'True'
 
-ALLOWED_HOSTS = ['*']
+# Allowed hosts: local development plus the Cloudflare quick-tunnel domain used by start.ps1.
+# Override with a comma separated ALLOWED_HOSTS variable in .env when needed.
+_env_allowed_hosts = (os.environ.get('ALLOWED_HOSTS') or '').strip()
+if _env_allowed_hosts:
+    ALLOWED_HOSTS = [h.strip() for h in _env_allowed_hosts.split(',') if h.strip()]
+else:
+    ALLOWED_HOSTS = ['localhost', '127.0.0.1', '[::1]', '.trycloudflare.com']
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -192,7 +204,10 @@ CORS_ALLOWED_ORIGINS = [
     'http://localhost:8000',
     'http://127.0.0.1:8000',
 ]
-CORS_ALLOW_ALL_ORIGINS = True
+CORS_ALLOW_ALL_ORIGINS = os.environ.get('CORS_ALLOW_ALL_ORIGINS', 'False').lower() in ('true', '1', 'yes')
+CORS_ALLOWED_ORIGIN_REGEXES = [
+    r'^https://[a-z0-9-]+\.trycloudflare\.com$',
+]
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_METHODS = [
     'DELETE',

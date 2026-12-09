@@ -6,11 +6,28 @@ from django.conf import settings
 from django.conf.urls.static import static
 from django.http import HttpResponse
 
-FRONTEND_DIR = settings.BASE_DIR.parent / 'frontend' / 'dist' / 'astol-frontend' / 'browser'
+FRONTEND_DIR = (settings.BASE_DIR.parent / 'frontend' / 'dist' / 'astol-frontend' / 'browser').resolve()
+
+
+def _safe_frontend_file(path):
+    """
+    Resolves a requested static file inside the built SPA folder only.
+    Blocks path traversal attempts such as ../../backend/.env or db.sqlite3.
+    """
+    if not path:
+        return None
+    try:
+        candidate = (FRONTEND_DIR / path).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if candidate == FRONTEND_DIR or FRONTEND_DIR not in candidate.parents:
+        return None
+    return candidate if candidate.is_file() else None
+
 
 def serve_spa(request, path=''):
-    file_path = FRONTEND_DIR / path
-    if path and file_path.is_file():
+    file_path = _safe_frontend_file(path)
+    if file_path is not None:
         if path.endswith('.js'):
             mime_type = 'application/javascript'
         elif path.endswith('.css'):
