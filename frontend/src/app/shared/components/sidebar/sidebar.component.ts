@@ -194,6 +194,7 @@ export class SidebarComponent {
       title: 'التقارير والمتابعة',
       items: [
         { path: '/reports', title: 'مركز التقارير والطباعة', icon: 'file-text' },
+        { path: '/forecast', title: 'توقعات الشهر القادم', icon: 'activity' },
         { path: '/notifications', title: 'مركز التنبيهات', icon: 'bell' }
       ]
     },

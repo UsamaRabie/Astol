@@ -9,8 +9,7 @@ import { ToastService } from '../../core/services/toast.service';
 import { AuthService } from '../../core/services/auth.service';
 import {
   Vehicle, OdometerReading, VehiclePart, VehicleDocument,
-  VehicleModel, VehicleColor, Department, FuelType, Driver,
-  VehicleForecast, ForecastItem
+  VehicleModel, VehicleColor, Department, FuelType, Driver
 } from '../../core/models/models';
 import { IconComponent } from '../../shared/components/icon/icon.component';
 
@@ -114,147 +113,6 @@ import { IconComponent } from '../../shared/components/icon/icon.component';
               </div>
             </div>
           </div>
-        </div>
-      </div>
-
-      <!-- Next-Month Forecast: مصاريف واحتياجات الفترة القادمة، محسوبة من بيانات النظام -->
-      <div class="card" *ngIf="forecast" style="padding: 1.25rem; border: 1px solid #dbeafe; background: linear-gradient(180deg, #f8fbff 0%, #ffffff 55%);">
-        <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
-          <div style="display: flex; align-items: center; gap: 10px;">
-            <div style="width: 36px; height: 36px; border-radius: 10px; background: #e0f2fe; color: #0284c7; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
-              <app-icon name="activity" [size]="19"></app-icon>
-            </div>
-            <div>
-              <div style="font-weight: 800; font-size: 14.5px; color: #0f172a;">
-                توقع المصاريف والاحتياجات — {{ forecast.period.days }} يوم قادمة
-              </div>
-              <div style="font-size: 11.5px; color: #64748b; margin-top: 2px;">
-                من {{ forecast.period.start }} إلى {{ forecast.period.end }} · محسوب من سجلات الوقود والعداد والرحلات والصيانة والوثائق
-                <span *ngIf="forecast.open_alerts > 0"> · {{ forecast.open_alerts }} تنبيه مفتوح</span>
-              </div>
-            </div>
-          </div>
-          <div style="display: flex; align-items: center; gap: 8px;">
-            <span class="badge" [ngClass]="{
-              'badge-success': forecast.driving.confidence === 'high',
-              'badge-info': forecast.driving.confidence === 'medium',
-              'badge-warning': forecast.driving.confidence === 'low',
-              'badge-secondary': forecast.driving.confidence === 'none'
-            }" style="font-size: 11px;">دقة التوقع: {{ forecast.driving.confidence_label }}</span>
-            <button (click)="loadForecast()" class="btn btn-outline btn-sm" style="display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; border-radius: 6px; padding: 3px 8px;">
-              <app-icon name="refresh" [size]="12"></app-icon>
-              <span>تحديث</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- تحذير: قراءة عداد غير موثوقة -->
-        <div *ngIf="forecast.odometer && !forecast.odometer.reliable"
-             style="margin-top: 1rem; background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 0.6rem 0.85rem; display: flex; gap: 8px; align-items: flex-start;">
-          <app-icon name="alert-triangle" [size]="15" style="color: #dc2626; flex-shrink: 0; margin-top: 2px;"></app-icon>
-          <div style="font-size: 11.5px; color: #991b1b; line-height: 1.75;">
-            <strong>قراءة العداد غير موثوقة.</strong>
-            {{ forecast.odometer.note }}
-          </div>
-        </div>
-
-        <!-- التجميعات -->
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.75rem; margin-top: 1rem;">
-          <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 0.7rem 0.9rem;">
-            <div style="font-size: 11.5px; color: #64748b; font-weight: 600;">إجمالي التكلفة المتوقعة</div>
-            <div style="font-size: 1.3rem; font-weight: 800; color: #0f172a; line-height: 1.3;">
-              {{ forecast.total | number:'1.0-0' }}
-              <span style="font-size: 11px; font-weight: 600; color: #64748b;">{{ forecast.currency }}</span>
-            </div>
-            <div style="font-size: 10.5px; color: #b45309; margin-top: 2px;" *ngIf="forecast.unpriced_items > 0">
-              + {{ forecast.unpriced_items }} بند من غير تكلفة مسجلة
-            </div>
-          </div>
-
-          <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 0.7rem 0.9rem;">
-            <div style="font-size: 11.5px; color: #64748b; font-weight: 600;">الوقود</div>
-            <div style="font-size: 1.3rem; font-weight: 800; color: #ea580c; line-height: 1.3;">
-              {{ forecast.fuel.cost | number:'1.0-0' }}
-              <span style="font-size: 11px; font-weight: 600; color: #64748b;">{{ forecast.currency }}</span>
-            </div>
-            <div style="font-size: 10.5px; color: #94a3b8; margin-top: 2px;">
-              {{ forecast.fuel.liters | number:'1.0-0' }} لتر · {{ forecast.fuel.consumption_l_per_100km }} لتر/100كم
-            </div>
-          </div>
-
-          <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 0.7rem 0.9rem;">
-            <div style="font-size: 11.5px; color: #64748b; font-weight: 600;">صيانة وقطع غيار</div>
-            <div style="font-size: 1.3rem; font-weight: 800; color: #0284c7; line-height: 1.3;">
-              {{ (forecast.maintenance.cost + forecast.parts.cost + forecast.repairs.monthly_average) | number:'1.0-0' }}
-              <span style="font-size: 11px; font-weight: 600; color: #64748b;">{{ forecast.currency }}</span>
-            </div>
-            <div style="font-size: 10.5px; color: #94a3b8; margin-top: 2px;">
-              {{ forecast.maintenance.due.length + forecast.parts.due.length }} بند مستحق في الفترة
-              <span *ngIf="(forecast.maintenance.unpriced + forecast.parts.unpriced) > 0" style="color: #b45309;">
-                · {{ forecast.maintenance.unpriced + forecast.parts.unpriced }} منهم من غير تكلفة مسجلة
-              </span>
-            </div>
-          </div>
-
-          <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 0.7rem 0.9rem;">
-            <div style="font-size: 11.5px; color: #64748b; font-weight: 600;">المسافة المتوقعة</div>
-            <div style="font-size: 1.3rem; font-weight: 800; color: #059669; line-height: 1.3;">
-              {{ forecast.driving.projected_km | number }}
-              <span style="font-size: 11px; font-weight: 600; color: #64748b;">كم</span>
-            </div>
-            <div style="font-size: 10.5px; color: #94a3b8; margin-top: 2px;">
-              {{ forecast.driving.km_per_day }} كم/يوم · {{ forecast.driving.basis_note }}
-            </div>
-          </div>
-        </div>
-
-        <!-- بنود التوقع -->
-        <div style="margin-top: 1rem;" *ngIf="forecast.items.length > 0">
-          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
-            <span style="font-size: 12.5px; font-weight: 700; color: #0f172a;">الاحتياجات المتوقعة ({{ forecast.items.length }})</span>
-            <button *ngIf="forecast.items.length > 6"
-                    (click)="showAllForecastItems = !showAllForecastItems"
-                    class="btn btn-outline btn-sm"
-                    style="font-size: 11.5px; padding: 2px 10px; border-radius: 6px;">
-              {{ showAllForecastItems ? 'عرض أقل' : 'عرض الكل' }}
-            </button>
-          </div>
-          <div class="table-container">
-            <table class="table" style="font-size: 12.5px;">
-              <thead>
-                <tr>
-                  <th>البند</th>
-                  <th>التفاصيل</th>
-                  <th style="text-align: left;">التكلفة المتوقعة</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr *ngFor="let item of visibleForecastItems()">
-                  <td style="font-weight: 700; color: #0f172a;">
-                    {{ item.label }}
-                    <span class="badge badge-danger" *ngIf="item.status === 'overdue'" style="font-size: 10px; margin-inline-start: 6px;">متأخر</span>
-                  </td>
-                  <td style="color: #475569;">
-                    {{ item.detail }}
-                    <span *ngIf="item.odometer_basis" style="color: #b45309; font-size: 11px;">
-                      · الأساس {{ item.odometer_basis | number }} كم
-                    </span>
-                  </td>
-                  <td style="font-weight: 700; text-align: left;" [style.color]="item.amount === null ? '#94a3b8' : '#0f172a'">
-                    {{ item.amount === null ? 'غير مقدر' : (item.amount | number:'1.2-2') + ' ' + forecast.currency }}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- ملاحظات البيانات -->
-        <div *ngIf="forecast.notes.length > 0" style="margin-top: 0.85rem; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 0.6rem 0.85rem;">
-          <div style="font-size: 11.5px; color: #92400e; font-weight: 700; margin-bottom: 3px;">ملاحظات على البيانات</div>
-          <ul style="margin: 0; padding-inline-start: 18px; font-size: 11.5px; color: #92400e; line-height: 1.7;">
-            <li *ngFor="let note of forecast.notes">{{ note }}</li>
-          </ul>
         </div>
       </div>
 
@@ -924,9 +782,6 @@ export class VehicleDetailComponent implements OnInit {
   fuelRecords: any[] = [];
   documents: VehicleDocument[] = [];
 
-  forecast: VehicleForecast | null = null;
-  showAllForecastItems = false;
-
   evaluating = false;
   showOdometerModal = false;
   newOdometerReading = 0;
@@ -965,8 +820,6 @@ export class VehicleDetailComponent implements OnInit {
   }
 
   loadAllVehicleData(): void {
-    this.loadForecast();
-
     this.fleetService.getVehicle(this.vehicleId).subscribe({
       next: (v) => {
         this.vehicle = v;
@@ -1018,21 +871,6 @@ export class VehicleDetailComponent implements OnInit {
       },
       error: () => {}
     });
-  }
-
-  loadForecast(): void {
-    this.fleetService.getVehicleForecast(this.vehicleId).subscribe({
-      next: (f) => {
-        this.forecast = f;
-        this.cdr.markForCheck();
-      },
-      error: () => {}
-    });
-  }
-
-  visibleForecastItems(): ForecastItem[] {
-    if (!this.forecast) return [];
-    return this.showAllForecastItems ? this.forecast.items : this.forecast.items.slice(0, 6);
   }
 
   evaluateVehicle(): void {

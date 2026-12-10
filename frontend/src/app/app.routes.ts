@@ -16,6 +16,7 @@ import { AuditComponent } from './pages/audit/audit.component';
 import { SettingsComponent } from './pages/settings/settings.component';
 import { LookupsComponent } from './pages/lookups/lookups.component';
 import { AiAssistantComponent } from './pages/ai-assistant/ai-assistant.component';
+import { ForecastComponent } from './pages/forecast/forecast.component';
 
 export const routes: Routes = [
   {
@@ -32,6 +33,7 @@ export const routes: Routes = [
       { path: 'ai-assistant', component: AiAssistantComponent },
       { path: 'vehicles', component: VehicleListComponent },
       { path: 'vehicles/:id', component: VehicleDetailComponent },
+      { path: 'forecast', component: ForecastComponent },
       { path: 'work-permits', component: WorkPermitsComponent },
       { path: 'maintenance', component: MaintenanceComponent },
       { path: 'parts', component: PartsComponent },
