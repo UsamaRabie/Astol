@@ -31,14 +31,15 @@ import { IconComponent } from '../../shared/components/icon/icon.component';
           <div class="form-group">
             <label class="form-label" style="display: flex; align-items: center; gap: 6px;">
               <app-icon name="user" [size]="14" style="color: #64748b;"></app-icon>
-              <span>اسم المستخدم</span>
+              <span>اسم المستخدم أو البريد الإلكتروني</span>
             </label>
             <input type="text"
                    [(ngModel)]="username"
                    name="username"
                    required
+                   autocomplete="username"
                    class="form-control"
-                   placeholder="أدخل اسم المستخدم (مثال: admin)" />
+                   placeholder="admin أو admin@astol.sa" />
           </div>
 
           <div class="form-group">
@@ -50,6 +51,7 @@ import { IconComponent } from '../../shared/components/icon/icon.component';
                    [(ngModel)]="password"
                    name="password"
                    required
+                   autocomplete="current-password"
                    class="form-control"
                    placeholder="••••••••" />
           </div>
@@ -123,12 +125,12 @@ export class LoginComponent {
 
   login(): void {
     if (!this.username || !this.password) {
-      this.toastService.warning('يرجى إدخال اسم المستخدم وكلمة المرور');
+      this.toastService.warning('يرجى إدخال اسم المستخدم أو البريد الإلكتروني وكلمة المرور');
       return;
     }
 
     this.loading = true;
-    this.authService.login({ username: this.username, password: this.password }).subscribe({
+    this.authService.login({ username: this.username.trim(), password: this.password }).subscribe({
       next: (res) => {
         this.loading = false;
         this.toastService.success(`مرحباً بك، ${res.user.full_name}`, 'تم تسجيل الدخول بنجاح');
@@ -136,7 +138,7 @@ export class LoginComponent {
       },
       error: (err) => {
         this.loading = false;
-        const msg = err.error?.detail || err.error?.message || 'اسم المستخدم أو كلمة المرور غير صحيحة';
+        const msg = err.error?.message || err.error?.detail || 'اسم المستخدم/البريد الإلكتروني أو كلمة المرور غير صحيحة';
         this.toastService.error(msg, 'فشل تسجيل الدخول');
       }
     });

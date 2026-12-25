@@ -24,13 +24,16 @@ class AstolFleetTestSuite(TestCase):
 
         # Users
         self.admin = User.objects.create_user(
-            username='test_admin', password='Password@123', full_name='مدير الاختبار', role=User.Role.ADMIN
+            username='test_admin', email='test_admin@astol.sa', password='Password@123',
+            full_name='مدير الاختبار', role=User.Role.ADMIN
         )
         self.operator = User.objects.create_user(
-            username='test_operator', password='Password@123', full_name='مشغل الاختبار', role=User.Role.OPERATOR
+            username='test_operator', email='test_operator@astol.sa', password='Password@123',
+            full_name='مشغل الاختبار', role=User.Role.OPERATOR
         )
         self.reporter = User.objects.create_user(
-            username='test_reporter', password='Password@123', full_name='مراقب الاختبار', role=User.Role.REPORTER
+            username='test_reporter', email='test_reporter@astol.sa', password='Password@123',
+            full_name='مراقب الاختبار', role=User.Role.REPORTER
         )
 
         # Settings

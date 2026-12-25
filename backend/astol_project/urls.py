@@ -5,8 +5,15 @@ from django.urls import path, include, re_path
 from django.conf import settings
 from django.conf.urls.static import static
 from django.http import HttpResponse
+from core.seo import robots_txt, sitemap_xml
 
 FRONTEND_DIR = (settings.BASE_DIR.parent / 'frontend' / 'dist' / 'astol-frontend' / 'browser').resolve()
+
+# The built index.html carries this token in its SEO tags (canonical, Open Graph,
+# Twitter card, structured data). It is replaced with the real address the app is
+# being opened on, so the tags are correct on localhost, on the Cloudflare tunnel
+# link and on any other host without editing the build.
+SITE_URL_TOKEN = '__SITE_URL__'
 
 
 def _safe_frontend_file(path):
@@ -25,8 +32,23 @@ def _safe_frontend_file(path):
     return candidate if candidate.is_file() else None
 
 
+def _render_index(request):
+    """Serves index.html with the SEO address token filled in for this host."""
+    index_file = FRONTEND_DIR / 'index.html'
+    if not index_file.is_file():
+        return None
+    html = index_file.read_text(encoding='utf-8')
+    if SITE_URL_TOKEN in html:
+        html = html.replace(SITE_URL_TOKEN, request.build_absolute_uri('/'))
+    return HttpResponse(html, content_type='text/html; charset=utf-8')
+
+
 def serve_spa(request, path=''):
     file_path = _safe_frontend_file(path)
+    if file_path is not None and file_path.name == 'index.html':
+        rendered = _render_index(request)
+        if rendered is not None:
+            return rendered
     if file_path is not None:
         if path.endswith('.js'):
             mime_type = 'application/javascript'
@@ -41,14 +63,15 @@ def serve_spa(request, path=''):
         with open(file_path, 'rb') as f:
             return HttpResponse(f.read(), content_type=mime_type or 'application/octet-stream')
 
-    index_file = FRONTEND_DIR / 'index.html'
-    if index_file.is_file():
-        with open(index_file, 'rb') as f:
-            return HttpResponse(f.read(), content_type='text/html')
+    rendered = _render_index(request)
+    if rendered is not None:
+        return rendered
 
     return HttpResponse("Frontend build not found. Run 'npm run build' inside frontend directory.", status=404)
 
 urlpatterns = [
+    path('robots.txt', robots_txt, name='robots_txt'),
+    path('sitemap.xml', sitemap_xml, name='sitemap_xml'),
     path('admin/', admin.site.urls),
     path('api/', include('accounts.urls')),
     path('api/', include('vehicles.urls')),

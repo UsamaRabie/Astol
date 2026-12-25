@@ -177,8 +177,18 @@ import { IconComponent } from '../../shared/components/icon/icon.component';
 
               <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; margin-top: 1rem;">
                 <div class="form-group">
-                  <label class="form-label">البريد الإلكتروني</label>
-                  <input type="email" [(ngModel)]="newUser.email" name="u_email" class="form-control" placeholder="user@company.com" />
+                  <label class="form-label">البريد الإلكتروني *</label>
+                  <input type="email"
+                         [(ngModel)]="newUser.email"
+                         name="u_email"
+                         required
+                         email
+                         autocomplete="off"
+                         class="form-control"
+                         placeholder="user@company.com" />
+                  <div style="font-size: 11px; color: #64748b; margin-top: 4px;">
+                    إجباري لكل حساب جديد، والدخول يقبل البريد أو اسم المستخدم
+                  </div>
                 </div>
                 <div class="form-group">
                   <label class="form-label">رقم الجوال</label>
@@ -250,6 +260,12 @@ export class SettingsComponent implements OnInit {
 
   showUserModal = false;
   newUser: any = {
+    username: '',
+    password: '',
+    full_name: '',
+    email: '',
+    phone: '',
+    department: '',
     role: 'OPERATOR',
     is_active: true
   };
@@ -295,6 +311,12 @@ export class SettingsComponent implements OnInit {
 
   openCreateUserModal(): void {
     this.newUser = {
+      username: '',
+      password: '',
+      full_name: '',
+      email: '',
+      phone: '',
+      department: '',
       role: 'OPERATOR',
       is_active: true
     };
@@ -302,7 +324,40 @@ export class SettingsComponent implements OnInit {
   }
 
   saveUser(): void {
-    this.adminService.createUser(this.newUser).subscribe({
+    const username = (this.newUser.username || '').trim();
+    const email = (this.newUser.email || '').trim();
+    const fullName = (this.newUser.full_name || '').trim();
+    const password = this.newUser.password || '';
+
+    if (!username) {
+      this.toastService.error('اسم المستخدم مطلوب');
+      return;
+    }
+    if (!fullName) {
+      this.toastService.error('الاسم الكامل مطلوب');
+      return;
+    }
+    if (!email) {
+      this.toastService.error('البريد الإلكتروني إجباري لإنشاء الحساب، لازم تدخله قبل الحفظ');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      this.toastService.error('صيغة البريد الإلكتروني غير صحيحة، اكتبه بالشكل user@company.com');
+      return;
+    }
+    if (!password || password.length < 6) {
+      this.toastService.error('كلمة المرور مطلوبة، 6 أحرف على الأقل');
+      return;
+    }
+
+    this.adminService.createUser({
+      ...this.newUser,
+      username,
+      email,
+      full_name: fullName,
+      phone: (this.newUser.phone || '').trim(),
+      department: (this.newUser.department || '').trim()
+    }).subscribe({
       next: () => {
         this.toastService.success('تمت إضافة المستخدم بنجاح');
         this.showUserModal = false;
@@ -310,11 +365,24 @@ export class SettingsComponent implements OnInit {
         this.cdr.markForCheck();
       },
       error: (err) => {
-        const msg = err.error?.detail || err.error?.message || 'فشل حفظ المستخدم';
-        this.toastService.error(msg);
+        this.toastService.error(this.firstErrorMessage(err, 'فشل حفظ المستخدم'));
         this.cdr.markForCheck();
       }
     });
+  }
+
+  /** The backend returns { message, errors: { field: [msg] } }; show the most specific line. */
+  private firstErrorMessage(err: any, fallback: string): string {
+    const errors = err?.error?.errors;
+    if (errors && typeof errors === 'object') {
+      const firstKey = Object.keys(errors)[0];
+      const firstValue = firstKey ? errors[firstKey] : null;
+      const message = Array.isArray(firstValue) ? firstValue[0] : firstValue;
+      if (message) {
+        return String(message);
+      }
+    }
+    return err?.error?.message || err?.error?.detail || fallback;
   }
 
   toggleUserActive(user: User): void {
