@@ -52,7 +52,8 @@ class SeoEndpointsTests(TestCase):
             index = pathlib.Path(tmp) / 'index.html'
             index.write_text(
                 '<!doctype html><html><head><link rel="canonical" href="__SITE_URL__">'
-                '<meta property="og:url" content="__SITE_URL__"></head>'
+                '<meta property="og:url" content="__SITE_URL__">'
+                '<meta property="og:image" content="__SITE_ORIGIN__og-image.png"></head>'
                 '<body><app-root></app-root></body></html>',
                 encoding='utf-8',
             )
@@ -60,11 +61,18 @@ class SeoEndpointsTests(TestCase):
                 res = self.client.get('/', HTTP_HOST='astol.example.com')
                 deep = self.client.get('/vehicles', HTTP_HOST='astol.example.com')
 
-        for response in (res, deep):
-            html = response.content.decode('utf-8')
-            self.assertNotIn('__SITE_URL__', html)
-            self.assertIn('href="http://astol.example.com/"', html)
-            self.assertIn('content="http://astol.example.com/"', html)
+        home = res.content.decode('utf-8')
+        self.assertNotIn('__SITE_URL__', home)
+        self.assertNotIn('__SITE_ORIGIN__', home)
+        self.assertIn('href="http://astol.example.com/"', home)
+        self.assertIn('content="http://astol.example.com/"', home)
+        self.assertIn('content="http://astol.example.com/og-image.png"', home)
+
+        # a deep link keeps its own canonical address
+        deep_html = deep.content.decode('utf-8')
+        self.assertIn('href="http://astol.example.com/vehicles"', deep_html)
+        self.assertIn('content="http://astol.example.com/vehicles"', deep_html)
+        self.assertIn('content="http://astol.example.com/og-image.png"', deep_html)
 
     def test_spa_deep_link_returns_index(self):
         res = self.client.get('/vehicles')

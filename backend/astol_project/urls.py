@@ -14,6 +14,7 @@ FRONTEND_DIR = (settings.BASE_DIR.parent / 'frontend' / 'dist' / 'astol-frontend
 # being opened on, so the tags are correct on localhost, on the Cloudflare tunnel
 # link and on any other host without editing the build.
 SITE_URL_TOKEN = '__SITE_URL__'
+SITE_ORIGIN_TOKEN = '__SITE_ORIGIN__'
 
 
 def _safe_frontend_file(path):
@@ -38,8 +39,12 @@ def _render_index(request):
     if not index_file.is_file():
         return None
     html = index_file.read_text(encoding='utf-8')
+    if SITE_ORIGIN_TOKEN in html:
+        html = html.replace(SITE_ORIGIN_TOKEN, request.build_absolute_uri('/'))
     if SITE_URL_TOKEN in html:
-        html = html.replace(SITE_URL_TOKEN, request.build_absolute_uri('/'))
+        # The canonical address of the page the visitor asked for, so a deep
+        # link is not reported to crawlers as a copy of the home page.
+        html = html.replace(SITE_URL_TOKEN, request.build_absolute_uri(request.path))
     return HttpResponse(html, content_type='text/html; charset=utf-8')
 
 
